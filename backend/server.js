@@ -1781,6 +1781,188 @@ app.get("/equipos/:interno/mantenimientos", async (req, res) => {
   }
 });
 
+app.get("/equipos/id/:equipoId/mantenimientos", async (req, res) => {
+  const equipoId = Number(req.params.equipoId);
+
+  if (!Number.isSafeInteger(equipoId) || equipoId <= 0) {
+    return res.status(400).json({
+      error: "ID de equipo inválido.",
+    });
+  }
+
+  try {
+    const resultado = await pool.query(
+      `
+      SELECT
+  e.id AS equipo_id,
+  e.interno,
+  e.horometro_actual,
+
+        p.id AS plan_id,
+        p.nombre AS plan,
+
+        c.id AS componente_id,
+        c.nombre AS componente,
+        c.codigo,
+
+        COALESCE(
+          ex.frecuencia_horas,
+          pc.frecuencia_horas
+        ) AS frecuencia_horas,
+
+        pc.cantidad,
+        pc.unidad,
+
+        COALESCE(
+          ex.opcional,
+          pc.opcional
+        ) AS opcional,
+
+        m.fecha AS fecha_ultimo_mantenimiento,
+        m.horometro AS horometro_ultimo_mantenimiento,
+
+        (
+          e.horometro_actual - m.horometro
+        ) AS horas_usadas,
+
+        (
+          m.horometro +
+          COALESCE(
+            ex.frecuencia_horas,
+            pc.frecuencia_horas
+          )
+        ) AS proximo_mantenimiento,
+
+        (
+          (
+            m.horometro +
+            COALESCE(
+              ex.frecuencia_horas,
+              pc.frecuencia_horas
+            )
+          ) - e.horometro_actual
+        ) AS horas_restantes
+
+      FROM equipos e
+
+      JOIN planes_mantenimiento p
+        ON p.id = e.plan_mantenimiento_id
+
+      /*
+        COMPONENTES DEL PLAN BASE
+        + COMPONENTES AGREGADOS POR EXCEPCIÓN
+      */
+      JOIN LATERAL (
+        SELECT
+          pc1.componente_id,
+          pc1.frecuencia_horas,
+          pc1.cantidad,
+          pc1.unidad,
+          pc1.opcional
+
+        FROM plan_componentes pc1
+
+        WHERE pc1.plan_id = p.id
+
+          AND NOT EXISTS (
+            SELECT 1
+            FROM equipo_componentes_excepciones ex1
+            WHERE ex1.equipo_id = e.id
+              AND ex1.componente_id = pc1.componente_id
+              AND ex1.accion = 'EXCLUIR'
+          )
+
+        UNION ALL
+
+        SELECT
+          ex2.componente_id,
+          ex2.frecuencia_horas,
+          NULL AS cantidad,
+          NULL AS unidad,
+          ex2.opcional
+
+        FROM equipo_componentes_excepciones ex2
+
+        WHERE ex2.equipo_id = e.id
+          AND ex2.accion = 'AGREGAR'
+      ) pc ON true
+
+      JOIN componentes_mantenimiento c
+        ON c.id = pc.componente_id
+
+      LEFT JOIN equipo_componentes_excepciones ex
+        ON ex.equipo_id = e.id
+        AND ex.componente_id = c.id
+        AND ex.accion = 'AGREGAR'
+
+      LEFT JOIN LATERAL (
+        SELECT
+          m2.fecha,
+          m2.horometro
+
+        FROM mantenimientos m2
+
+        WHERE m2.equipo_id = e.id
+          AND m2.componente_id = c.id
+
+        ORDER BY
+          m2.fecha DESC,
+          m2.id DESC
+
+        LIMIT 1
+      ) m ON true
+
+      WHERE e.id = $1
+
+  AND COALESCE(
+    ex.opcional,
+    pc.opcional
+  ) = FALSE
+
+        AND COALESCE(
+          ex.frecuencia_horas,
+          pc.frecuencia_horas
+        ) > 300
+
+      ORDER BY
+        COALESCE(
+          ex.frecuencia_horas,
+          pc.frecuencia_horas
+        ),
+        c.nombre
+      `,
+      [equipoId]
+    );
+
+    const mantenimientos = resultado.rows.map((item) => {
+      let estado = "Sin historial";
+
+      if (item.horometro_ultimo_mantenimiento !== null) {
+        if (item.horas_restantes <= 0) {
+          estado = "Vencido";
+        } else if (item.horas_restantes <= 200) {
+          estado = "Próximo";
+        } else {
+          estado = "OK";
+        }
+      }
+
+      return {
+        ...item,
+        estado,
+      };
+    });
+
+    res.json(mantenimientos);
+  } catch (error) {
+    console.error(error);
+
+    res.status(500).json({
+      error: "Error al consultar mantenimientos",
+    });
+  }
+});
+
 app.get("/planes-mantenimiento", async (req, res) => {
   try {
     const resultado = await pool.query(`
@@ -2431,8 +2613,10 @@ app.get("/equipos/:interno/filtros-especiales", async (req, res) => {
   }
 });
 
-app.put("/equipos/:interno/dar-de-baja", async (req, res) => {
-   const equipoId = Number(req.params.equipoId);
+
+app.put("/equipos/id/:equipoId/dar-de-baja", async (req, res) => {
+  const equipoId = Number(req.params.equipoId);
+
 
   if (!Number.isSafeInteger(equipoId) || equipoId <= 0) {
     return res.status(400).json({
@@ -2452,11 +2636,13 @@ app.put("/equipos/:interno/dar-de-baja", async (req, res) => {
 
   try {
     if (
-      !fecha_fin ||
-      !horometro_fin ||
-      !motivo_baja ||
-      !ubicacion_actual
-    ) {
+  !fecha_fin ||
+  horometro_fin === "" ||
+  horometro_fin === null ||
+  horometro_fin === undefined ||
+  !motivo_baja ||
+  !ubicacion_actual
+) {
       return res.status(400).json({
         error:
           "Fecha, horómetro, motivo y ubicación son obligatorios.",
@@ -3302,7 +3488,7 @@ app.get("/equipos/id/:equipoId/horometros", async (req, res) => {
 
 app.post("/equipos/:id/salida-castillo", async (req, res) => {
   const equipoId = Number(req.params.id);
-  const { fecha_salida, observaciones } = req.body;
+  const { fecha_salida, observaciones, motivo } = req.body;
 
   if (!Number.isInteger(equipoId) || equipoId <= 0) {
     return res.status(400).json({
@@ -3380,7 +3566,9 @@ app.post("/equipos/:id/salida-castillo", async (req, res) => {
         equipoId,
         origen,
         "Castillo",
-        "Pintura completa",
+        typeof motivo === "string" && motivo.trim()
+  ? motivo.trim()
+  : "Pintura y control de instalación eléctrica",
         fecha_salida,
         observaciones?.trim() || null,
       ],
@@ -3413,6 +3601,184 @@ app.post("/equipos/:id/salida-castillo", async (req, res) => {
 });
 
 
+app.post("/equipos/id/:equipoId/salida", async (req, res) => {
+  const equipoId = Number(req.params.equipoId);
+
+  const {
+    ubicacion_destino,
+    fecha_salida,
+    motivo = "",
+    observaciones = "",
+  } = req.body;
+
+  const destinosPermitidos = [
+    "Santa Isabel",
+    "Finca Sofia",
+    "Finca Salinas",
+    "Finca Lules",
+    "Castillo",
+  ];
+
+  if (!Number.isSafeInteger(equipoId) || equipoId <= 0) {
+    return res.status(400).json({
+      error: "ID de equipo inválido.",
+    });
+  }
+
+  if (
+    !destinosPermitidos.includes(ubicacion_destino) ||
+    typeof fecha_salida !== "string" ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(fecha_salida)
+  ) {
+    return res.status(400).json({
+      error: "Destino o fecha de salida inválidos.",
+    });
+  }
+
+  const fechaValidada = new Date(
+    `${fecha_salida}T00:00:00Z`
+  );
+
+  if (
+    Number.isNaN(fechaValidada.getTime()) ||
+    fechaValidada.toISOString().slice(0, 10) !== fecha_salida
+  ) {
+    return res.status(400).json({
+      error: "La fecha de salida no es válida.",
+    });
+  }
+
+  let cliente;
+
+  try {
+    cliente = await pool.connect();
+    await cliente.query("BEGIN");
+
+    const equipo = await cliente.query(
+      `
+      SELECT id, interno, ubicacion_actual
+      FROM equipos
+      WHERE id = $1
+      FOR UPDATE
+      `,
+      [equipoId]
+    );
+
+    if (equipo.rows.length === 0) {
+      await cliente.query("ROLLBACK");
+
+      return res.status(404).json({
+        error: "Equipo no encontrado.",
+      });
+    }
+
+    const ubicacionOrigen =
+      equipo.rows[0].ubicacion_actual?.trim() || "";
+
+    const normalizar = (valor) =>
+      valor
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toUpperCase();
+
+    const ubicacionesPredio = [
+      "TALLER",
+      "EXTERIOR DEL TALLER",
+      "GALPON",
+      "EXHIBICION",
+      "EXHIBIDA",
+    ];
+
+    if (
+      !ubicacionesPredio.includes(normalizar(ubicacionOrigen))
+    ) {
+      await cliente.query("ROLLBACK");
+
+      return res.status(409).json({
+        error:
+          "El equipo no está registrado dentro del predio del taller.",
+      });
+    }
+
+    // Evitar dos salidas abiertas para el mismo equipo
+    const movimientoPendiente = await cliente.query(
+      `
+      SELECT id
+      FROM movimientos_equipos
+      WHERE equipo_id = $1
+        AND fecha_regreso IS NULL
+      LIMIT 1
+      `,
+      [equipoId]
+    );
+
+    if (movimientoPendiente.rows.length > 0) {
+      await cliente.query("ROLLBACK");
+
+      return res.status(409).json({
+        error:
+          "El equipo tiene un movimiento pendiente de regreso.",
+      });
+    }
+
+    const movimiento = await cliente.query(
+      `
+      INSERT INTO movimientos_equipos (
+        equipo_id,
+        ubicacion_origen,
+        ubicacion_destino,
+        fecha_salida,
+        motivo,
+        observaciones
+      )
+      VALUES ($1, $2, $3, $4, $5, $6)
+      RETURNING *
+      `,
+      [
+        equipoId,
+        ubicacionOrigen,
+        ubicacion_destino,
+        fecha_salida,
+        motivo || null,
+        observaciones || null,
+      ]
+    );
+
+    await cliente.query(
+      `
+      UPDATE equipos
+      SET ubicacion_actual = $1
+      WHERE id = $2
+      `,
+      [ubicacion_destino, equipoId]
+    );
+
+    await cliente.query("COMMIT");
+
+    res.json({
+      mensaje: "Salida registrada correctamente.",
+      equipo_id: equipoId,
+      ubicacion_actual: ubicacion_destino,
+      movimiento: movimiento.rows[0],
+    });
+
+  } catch (error) {
+    if (cliente) {
+      await cliente.query("ROLLBACK").catch(console.error);
+    }
+
+    console.error("Error al registrar salida:", error);
+
+    res.status(500).json({
+      error: "No se pudo registrar la salida del equipo.",
+    });
+  } finally {
+    if (cliente) cliente.release();
+  }
+});
+
+
+
 app.patch("/equipos/:id/regreso-castillo", async (req, res) => {
   const equipoId = Number(req.params.id);
   const { fecha_regreso } = req.body;
@@ -3521,117 +3887,6 @@ app.patch("/equipos/:id/regreso-castillo", async (req, res) => {
     if (cliente) cliente.release();
   }
 });
-
-
-app.patch("/equipos/:id/regreso-castillo", async (req, res) => {
-  const equipoId = Number(req.params.id);
-  const { fecha_regreso } = req.body;
-
-  if (!Number.isInteger(equipoId) || equipoId <= 0) {
-    return res.status(400).json({
-      error: "Equipo inválido.",
-    });
-  }
-
-  if (
-    typeof fecha_regreso !== "string" ||
-    !/^\d{4}-\d{2}-\d{2}$/.test(fecha_regreso)
-  ) {
-    return res.status(400).json({
-      error: "Ingresá una fecha de regreso válida.",
-    });
-  }
-
-  let cliente;
-
-  try {
-    cliente = await pool.connect();
-    await cliente.query("BEGIN");
-
-    const equipo = await cliente.query(
-      `SELECT id, ubicacion_actual
-       FROM equipos
-       WHERE id = $1
-       FOR UPDATE`,
-      [equipoId],
-    );
-
-    if (equipo.rows.length === 0) {
-      await cliente.query("ROLLBACK");
-      return res.status(404).json({
-        error: "Equipo no encontrado.",
-      });
-    }
-
-    const resultado = await cliente.query(
-      `SELECT *
-       FROM movimientos_equipos
-       WHERE equipo_id = $1
-         AND UPPER(TRIM(ubicacion_destino)) = 'CASTILLO'
-         AND fecha_regreso IS NULL
-       ORDER BY id DESC
-       LIMIT 1
-       FOR UPDATE`,
-      [equipoId],
-    );
-
-    if (resultado.rows.length === 0) {
-      await cliente.query("ROLLBACK");
-      return res.status(404).json({
-        error: "No existe una salida a Castillo pendiente.",
-      });
-    }
-
-    const movimiento = resultado.rows[0];
-
-    if (
-      String(equipo.rows[0].ubicacion_actual).trim().toUpperCase()
-      !== "CASTILLO"
-    ) {
-      await cliente.query("ROLLBACK");
-      return res.status(409).json({
-        error: "La ubicación actual no coincide con el traslado.",
-      });
-    }
-
-    await cliente.query(
-      `UPDATE movimientos_equipos
-       SET fecha_regreso = $1
-       WHERE id = $2`,
-      [fecha_regreso, movimiento.id],
-    );
-
-    await cliente.query(
-      `UPDATE equipos
-       SET ubicacion_actual = $1
-       WHERE id = $2`,
-      [movimiento.ubicacion_origen, equipoId],
-    );
-
-    await cliente.query("COMMIT");
-
-    res.json({
-      mensaje: "Regreso registrado correctamente.",
-      ubicacion_actual: movimiento.ubicacion_origen,
-    });
-  } catch (error) {
-    if (cliente) await cliente.query("ROLLBACK");
-
-    console.error("Error al registrar regreso:", error);
-
-    res.status(
-      error.code === "23514" ? 400 : 500
-    ).json({
-      error:
-        error.code === "23514"
-          ? "La fecha de regreso no puede ser anterior a la salida."
-          : "No se pudo registrar el regreso.",
-    });
-  } finally {
-    if (cliente) cliente.release();
-  }
-});
-
 
 /* =========================================
    RELEVAMIENTO SEMANAL - EQUIPOS EN TALLER
@@ -3646,6 +3901,7 @@ app.get("/relevamientos/taller/equipos", async (req, res) => {
         tipo,
         marca,
         modelo,
+        grupo_numeracion,
         ubicacion_actual,
         estado_actual,
         horometro_actual,
@@ -3653,16 +3909,25 @@ app.get("/relevamientos/taller/equipos", async (req, res) => {
       FROM equipos
       WHERE UPPER(
         TRIM(COALESCE(ubicacion_actual, ''))
-      ) = 'TALLER'
+      ) IN (
+        'TALLER',
+        'EXTERIOR DEL TALLER',
+        'GALPÓN',
+        'EXHIBICIÓN',
+        'EXHIBICION',
+        'EXHIBIDA'
+      )
       ORDER BY
         CASE
-          WHEN TRIM(interno) ~ '^[0-9]+$'
+          WHEN TRIM(COALESCE(interno, '')) ~ '^[0-9]+$'
           THEN TRIM(interno)::INTEGER
         END NULLS LAST,
-        interno
+        interno,
+        id
     `);
 
     res.json(resultado.rows);
+
   } catch (error) {
     console.error(
       "Error al obtener equipos del taller:",
@@ -3674,7 +3939,6 @@ app.get("/relevamientos/taller/equipos", async (req, res) => {
     });
   }
 });
-
 
 /* =========================================
    RELEVAMIENTO - INICIAR SEMANA
@@ -3835,21 +4099,40 @@ app.put(
         [semanaId, equipoId],
       );
 
-      const ubicacionActual =
-        equipo.rows[0].ubicacion_actual?.trim() || "";
+      
+const ubicacionActual =
+  equipo.rows[0].ubicacion_actual?.trim() || "";
 
-      // No permitir incorporar equipos fuera del taller.
-      // Sí permitir corregir registros históricos existentes.
-      if (
-        existente.rows.length === 0 &&
-        ubicacionActual.toUpperCase() !== "TALLER"
-      ) {
-        await cliente.query("ROLLBACK");
+// Normalizar mayúsculas y acentos.
+const ubicacionNormalizada = ubicacionActual
+  .normalize("NFD")
+  .replace(/[\u0300-\u036f]/g, "")
+  .toUpperCase();
 
-        return res.status(409).json({
-          error: "El equipo ya no se encuentra en el taller.",
-        });
-      }
+// Ubicaciones que pertenecen al predio del taller.
+const ubicacionesPermitidas = new Set([
+  "TALLER",
+  "EXTERIOR DEL TALLER",
+  "GALPON",
+  "EXHIBICION",
+  "EXHIBIDA",
+]);
+
+const equipoEnPredio = ubicacionesPermitidas.has(
+  ubicacionNormalizada
+);
+
+// Los equipos fuera del predio no pueden ingresar
+// como nuevos registros del relevamiento.
+// Los registros históricos existentes sí pueden corregirse.
+if (existente.rows.length === 0 && !equipoEnPredio) {
+  await cliente.query("ROLLBACK");
+
+  return res.status(409).json({
+    error:
+      "El equipo no se encuentra dentro del predio del taller.",
+  });
+}
 
       const resultado = await cliente.query(
         `INSERT INTO relevamientos_detalle (
@@ -3957,8 +4240,419 @@ app.get(
 );
 
 
+/* ============================================
+   CAMBIAR UBICACIÓN DENTRO DEL PREDIO
+============================================ */
+
+app.patch("/equipos/id/:equipoId/ubicacion-interna", async (req, res) => {
+  const equipoId = Number(req.params.equipoId);
+  const { ubicacion_destino } = req.body;
+
+  const normalizar = (valor) =>
+    String(valor ?? "")
+      .trim()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toUpperCase();
+
+  const ubicaciones = {
+    TALLER: "Taller",
+    "EXTERIOR DEL TALLER": "Exterior del taller",
+    GALPON: "Galpón",
+    EXHIBICION: "Exhibición",
+    EXHIBIDA: "Exhibición",
+  };
+
+  const destino = ubicaciones[normalizar(ubicacion_destino)];
+
+  if (!Number.isSafeInteger(equipoId) || equipoId <= 0) {
+    return res.status(400).json({
+      error: "ID de equipo inválido.",
+    });
+  }
+
+  if (!destino) {
+    return res.status(400).json({
+      error: "Seleccioná una ubicación válida.",
+    });
+  }
+
+  let cliente;
+
+  try {
+    cliente = await pool.connect();
+    await cliente.query("BEGIN");
+
+    const equipo = await cliente.query(
+      `SELECT id, interno, ubicacion_actual
+       FROM equipos
+       WHERE id = $1
+       FOR UPDATE`,
+      [equipoId]
+    );
+
+    if (equipo.rows.length === 0) {
+      await cliente.query("ROLLBACK");
+
+      return res.status(404).json({
+        error: "Equipo no encontrado.",
+      });
+    }
+
+    const origen = equipo.rows[0].ubicacion_actual?.trim() || "";
+
+    if (!ubicaciones[normalizar(origen)]) {
+      await cliente.query("ROLLBACK");
+
+      return res.status(409).json({
+        error:
+          "El equipo se encuentra fuera del predio. Registrá primero su regreso.",
+      });
+    }
+
+    const pendientes = await cliente.query(
+      `SELECT id
+       FROM movimientos_equipos
+       WHERE equipo_id = $1
+         AND fecha_regreso IS NULL
+       LIMIT 1`,
+      [equipoId]
+    );
+
+    if (pendientes.rows.length > 0) {
+      await cliente.query("ROLLBACK");
+
+      return res.status(409).json({
+        error: "El equipo tiene un traslado pendiente.",
+      });
+    }
+
+    if (normalizar(origen) === normalizar(destino)) {
+      await cliente.query("COMMIT");
+
+      return res.json({
+        mensaje: "El equipo ya está en esa ubicación.",
+        equipo_id: equipoId,
+        ubicacion_actual: origen,
+      });
+    }
+
+    // Movimiento interno completado en la misma fecha.
+    const movimiento = await cliente.query(
+      `INSERT INTO movimientos_equipos (
+         equipo_id,
+         ubicacion_origen,
+         ubicacion_destino,
+         motivo,
+         fecha_salida,
+         fecha_regreso
+       )
+       VALUES ($1, $2, $3, $4, CURRENT_DATE, CURRENT_DATE)
+       RETURNING *`,
+      [
+        equipoId,
+        origen,
+        destino,
+        "Reubicación interna",
+      ]
+    );
+
+    const actualizado = await cliente.query(
+      `UPDATE equipos
+       SET ubicacion_actual = $1
+       WHERE id = $2
+       RETURNING id, interno, ubicacion_actual`,
+      [destino, equipoId]
+    );
+
+    await cliente.query("COMMIT");
+
+    res.json({
+      mensaje: "Ubicación actualizada correctamente.",
+      equipo: actualizado.rows[0],
+      movimiento: movimiento.rows[0],
+    });
+
+  } catch (error) {
+    if (cliente) {
+      await cliente.query("ROLLBACK").catch(console.error);
+    }
+
+    console.error("Error al cambiar ubicación:", error);
+
+    res.status(500).json({
+      error: "No se pudo cambiar la ubicación.",
+    });
+  } finally {
+    if (cliente) cliente.release();
+  }
+});
 
 
+/* ============================================
+   REGRESO DE EQUIPO AL PREDIO DEL TALLER
+============================================ */
+
+app.patch("/equipos/id/:equipoId/regreso", async (req, res) => {
+  const equipoId = Number(req.params.equipoId);
+
+  const {
+    fecha_regreso,
+    ubicacion_destino = "Taller",
+  } = req.body;
+
+  const destinosValidos = [
+    "Taller",
+    "Exterior del taller",
+    "Galpón",
+    "Exhibición",
+  ];
+
+  if (!Number.isSafeInteger(equipoId) || equipoId <= 0) {
+    return res.status(400).json({
+      error: "ID de equipo inválido.",
+    });
+  }
+
+  if (!destinosValidos.includes(ubicacion_destino)) {
+    return res.status(400).json({
+      error: "Ubicación de regreso inválida.",
+    });
+  }
+
+  if (
+    typeof fecha_regreso !== "string" ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(fecha_regreso)
+  ) {
+    return res.status(400).json({
+      error: "Ingresá una fecha de regreso válida.",
+    });
+  }
+
+  const fechaValidada = new Date(
+    `${fecha_regreso}T00:00:00Z`
+  );
+
+  if (
+    Number.isNaN(fechaValidada.getTime()) ||
+    fechaValidada.toISOString().slice(0, 10) !== fecha_regreso
+  ) {
+    return res.status(400).json({
+      error: "La fecha de regreso no existe.",
+    });
+  }
+
+  let cliente;
+
+  try {
+    cliente = await pool.connect();
+    await cliente.query("BEGIN");
+
+    // Identificar y bloquear el equipo
+    const equipo = await cliente.query(
+      `
+      SELECT id, interno, ubicacion_actual
+      FROM equipos
+      WHERE id = $1
+      FOR UPDATE
+      `,
+      [equipoId]
+    );
+
+    if (equipo.rows.length === 0) {
+      await cliente.query("ROLLBACK");
+
+      return res.status(404).json({
+        error: "Equipo no encontrado.",
+      });
+    }
+
+    // Buscar el movimiento que todavía no tiene regreso
+    const pendiente = await cliente.query(
+      `
+      SELECT
+        id,
+        ubicacion_destino,
+        fecha_salida::text AS fecha_salida
+      FROM movimientos_equipos
+      WHERE equipo_id = $1
+        AND fecha_regreso IS NULL
+      ORDER BY fecha_salida DESC, id DESC
+      LIMIT 1
+      FOR UPDATE
+      `,
+      [equipoId]
+    );
+
+    if (pendiente.rows.length === 0) {
+      await cliente.query("ROLLBACK");
+
+      return res.status(409).json({
+        error: "El equipo no tiene un traslado pendiente.",
+      });
+    }
+
+    const movimiento = pendiente.rows[0];
+
+    // Evitar un regreso anterior a la salida
+    if (fecha_regreso < movimiento.fecha_salida) {
+      await cliente.query("ROLLBACK");
+
+      return res.status(400).json({
+        error:
+          "La fecha de regreso no puede ser anterior a la salida.",
+      });
+    }
+
+    const normalizar = (valor) =>
+      String(valor ?? "")
+        .trim()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toUpperCase();
+
+    // Comprobar que la ubicación actual coincida
+    // con el destino del movimiento abierto.
+    if (
+      normalizar(equipo.rows[0].ubicacion_actual) !==
+      normalizar(movimiento.ubicacion_destino)
+    ) {
+      await cliente.query("ROLLBACK");
+
+      return res.status(409).json({
+        error:
+          "La ubicación actual no coincide con el traslado pendiente.",
+      });
+    }
+
+    // Cerrar el movimiento histórico
+    const movimientoCerrado = await cliente.query(
+      `
+      UPDATE movimientos_equipos
+      SET fecha_regreso = $1
+      WHERE id = $2
+      RETURNING *
+      `,
+      [fecha_regreso, movimiento.id]
+    );
+
+    // Actualizar la ubicación física
+    const equipoActualizado = await cliente.query(
+      `
+      UPDATE equipos
+      SET ubicacion_actual = $1
+      WHERE id = $2
+      RETURNING id, interno, ubicacion_actual
+      `,
+      [ubicacion_destino, equipoId]
+    );
+
+    await cliente.query("COMMIT");
+
+    return res.json({
+      mensaje: "Regreso registrado correctamente.",
+      equipo: equipoActualizado.rows[0],
+      movimiento: movimientoCerrado.rows[0],
+    });
+
+  } catch (error) {
+    if (cliente) {
+      await cliente.query("ROLLBACK").catch(console.error);
+    }
+
+    console.error("Error al registrar regreso:", error);
+
+    return res.status(500).json({
+      error: "No se pudo registrar el regreso.",
+    });
+
+  } finally {
+    if (cliente) cliente.release();
+  }
+});
+
+
+/* ============================================
+   MOVIMIENTOS PENDIENTES DE REGRESO
+============================================ */
+
+app.get("/movimientos-equipos/pendientes", async (req, res) => {
+  try {
+    const resultado = await pool.query(`
+      SELECT
+        m.id AS movimiento_id,
+        m.equipo_id,
+        m.ubicacion_origen,
+        m.ubicacion_destino,
+        m.fecha_salida::text AS fecha_salida,
+        m.motivo,
+        e.interno,
+        e.tipo,
+        e.marca,
+        e.modelo,
+        e.ubicacion_actual
+      FROM movimientos_equipos m
+      JOIN equipos e
+        ON e.id = m.equipo_id
+      WHERE m.fecha_regreso IS NULL
+      ORDER BY m.fecha_salida DESC, m.id DESC
+    `);
+
+    res.json(resultado.rows);
+  } catch (error) {
+    console.error("Error al consultar movimientos:", error);
+
+    res.status(500).json({
+      error: "No se pudieron consultar los traslados pendientes.",
+    });
+  }
+});
+
+
+/* ============================================
+   EQUIPOS SIN UBICACIÓN ASIGNADA
+============================================ */
+
+app.get("/relevamientos/taller/equipos-disponibles", async (req, res) => {
+  try {
+    const resultado = await pool.query(`
+      SELECT
+        id,
+        interno,
+        tipo,
+        marca,
+        modelo,
+        grupo_numeracion,
+        ubicacion_actual
+      FROM equipos
+      WHERE TRIM(
+        COALESCE(ubicacion_actual, '')
+      ) = ''
+      ORDER BY
+        CASE
+          WHEN TRIM(COALESCE(interno, '')) ~ '^[0-9]+$'
+          THEN TRIM(interno)::INTEGER
+        END NULLS LAST,
+        interno,
+        id
+    `);
+
+    res.json(resultado.rows);
+
+  } catch (error) {
+    console.error(
+      "Error al consultar equipos disponibles:",
+      error
+    );
+
+    res.status(500).json({
+      error: "No se pudieron consultar los equipos.",
+    });
+  }
+});
+
+
+  
 app.listen(3000, () => {
   console.log("Servidor funcionando en http://localhost:3000");
 });

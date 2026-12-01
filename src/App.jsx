@@ -626,7 +626,10 @@ function App() {
 
         setHistorialHorometros(historialData);
 
-        await actualizarDatosMantenimiento(equipoSeleccionado.interno);
+        await actualizarDatosMantenimiento(
+  equipoSeleccionado.id,
+  equipoSeleccionado.interno
+);
       } catch (error) {
         console.error("Error al refrescar datos del equipo:", error);
 
@@ -783,47 +786,95 @@ function App() {
     }
   };
 
-  const actualizarDatosMantenimiento = async (internoEquipo) => {
-    if (!internoEquipo) return;
+ 
+const actualizarDatosMantenimiento = async (
+  equipoId,
+  internoEquipo
+) => {
+  const id = Number(equipoId);
 
-    try {
-      const [
-        servicesResponse,
-        mantenimientosResponse,
-        filtrosResponse,
-        planResponse,
-        equiposResponse,
-        activosResponse,
-      ] = await Promise.all([
-        fetch("http://localhost:3000/services"),
-        fetch(`http://localhost:3000/equipos/${internoEquipo}/mantenimientos`),
-        fetch(
-          `http://localhost:3000/equipos/${internoEquipo}/filtros-especiales`,
-        ),
-        fetch(
-          `http://localhost:3000/equipos/${internoEquipo}/plan-mantenimiento`,
-        ),
-        fetch("http://localhost:3000/equipos"),
-        fetch("http://localhost:3000/equipos-activos"),
-      ]);
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    console.error("ID de equipo inválido:", equipoId);
+    return;
+  }
 
-      const servicesData = await servicesResponse.json();
-      const mantenimientosData = await mantenimientosResponse.json();
-      const filtrosData = await filtrosResponse.json();
-      const planData = await planResponse.json();
-      const equiposData = await equiposResponse.json();
-      const activosData = await activosResponse.json();
+  if (!internoEquipo) {
+    console.error("Falta el interno para consultar filtros especiales.");
+    return;
+  }
 
-      setServices(servicesData);
-      setMantenimientos(mantenimientosData);
-      setFiltrosEspecialesEstado(filtrosData);
-      setPlanMantenimiento(planData);
-      setEquipos(equiposData);
-      setEquiposActivos(activosData);
-    } catch (error) {
-      console.error("Error al actualizar mantenimiento:", error);
+  try {
+    const [
+      servicesResponse,
+      mantenimientosResponse,
+      filtrosResponse,
+      planResponse,
+      equiposResponse,
+      activosResponse,
+    ] = await Promise.all([
+      fetch("http://localhost:3000/services"),
+
+      // Mantenimientos por ID
+      fetch(
+        `http://localhost:3000/equipos/id/${id}/mantenimientos`
+      ),
+
+      // Temporal: filtros especiales por interno
+      fetch(
+        `http://localhost:3000/equipos/${internoEquipo}/filtros-especiales`
+      ),
+
+      // Plan de mantenimiento por ID
+      fetch(
+        `http://localhost:3000/equipos/id/${id}/plan-mantenimiento`
+      ),
+
+      fetch("http://localhost:3000/equipos"),
+
+      fetch("http://localhost:3000/equipos-activos"),
+    ]);
+
+    const respuestas = [
+      servicesResponse,
+      mantenimientosResponse,
+      filtrosResponse,
+      planResponse,
+      equiposResponse,
+      activosResponse,
+    ];
+
+    if (respuestas.some((response) => !response.ok)) {
+      throw new Error(
+        "Una o más consultas de mantenimiento fallaron."
+      );
     }
-  };
+
+    const [
+      servicesData,
+      mantenimientosData,
+      filtrosData,
+      planData,
+      equiposData,
+      activosData,
+    ] = await Promise.all(
+      respuestas.map((response) => response.json())
+    );
+
+    setServices(servicesData);
+    setMantenimientos(mantenimientosData);
+    setFiltrosEspecialesEstado(filtrosData);
+    setPlanMantenimiento(planData);
+    setEquipos(equiposData);
+    setEquiposActivos(activosData);
+
+  } catch (error) {
+    console.error(
+      "Error al actualizar mantenimiento:",
+      error
+    );
+  }
+};
+
 
   const guardarConfiguracionMantenimiento = async () => {
     if (!configInterno) {
@@ -972,7 +1023,10 @@ function App() {
       }
 
       // Actualizar toda la información de mantenimiento
-      await actualizarDatosMantenimiento(configInterno);
+await actualizarDatosMantenimiento(
+  configEquipoId,
+  configInterno
+);
 
       setMensajeConfiguracion(
         `Configuración del interno ${configInterno} guardada correctamente.`,
@@ -999,10 +1053,40 @@ function App() {
   };
 
   const confirmarBajaEquipo = async () => {
-    if (!equipoBaja?.id) {
-      setMensajeBaja("Seleccioná un equipo válido.");
-      return;
-    }
+   
+    
+if (!equipoBaja) {
+  setMensajeBaja("Seleccioná un equipo válido.");
+  return;
+}
+
+// Identificar el equipo en el inventario general
+const coincidencias = equipos.filter(
+  (equipo) =>
+    String(equipo.interno ?? "").trim() ===
+      String(equipoBaja.interno ?? "").trim() &&
+    String(equipo.tipo ?? "").trim().toLowerCase() ===
+      String(equipoBaja.tipo ?? "").trim().toLowerCase() &&
+    String(equipo.marca ?? "").trim().toLowerCase() ===
+      String(equipoBaja.marca ?? "").trim().toLowerCase() &&
+    String(equipo.modelo ?? "").trim().toLowerCase() ===
+      String(equipoBaja.modelo ?? "").trim().toLowerCase()
+);
+
+if (coincidencias.length !== 1) {
+  setMensajeBaja(
+    "No se pudo identificar un único equipo. Verificá sus datos."
+  );
+  return;
+}
+
+const equipoId = Number(coincidencias[0].id);
+
+if (!Number.isSafeInteger(equipoId) || equipoId <= 0) {
+  setMensajeBaja("El equipo no tiene un ID válido.");
+  return;
+}
+
 
     if (
       !datosBaja.fecha_fin ||
@@ -1027,7 +1111,7 @@ function App() {
       setMensajeBaja("");
 
       const response = await fetch(
-        `http://localhost:3000/equipos/id/${equipoBaja.id}/dar-de-baja`,
+       `http://localhost:3000/equipos/id/${equipoId}/dar-de-baja`,
         {
           method: "PUT",
           headers: {
@@ -1043,7 +1127,14 @@ function App() {
         },
       );
 
-      const data = await response.json();
+      const tipoRespuesta = response.headers.get("content-type") || "";
+
+const data = tipoRespuesta.includes("application/json")
+  ? await response.json()
+  : {
+      error: `El servidor respondió ${response.status}. Verificá la ruta de baja en el backend.`,
+    };
+      
 
       if (!response.ok) {
         setMensajeBaja(data.error || "No se pudo dar de baja el equipo.");

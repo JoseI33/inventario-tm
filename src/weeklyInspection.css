@@ -357,3 +357,238 @@
 }
 
 
+/* =====================================
+   RELEVAMIENTO - SALIDA A FINCA
+===================================== */
+
+.relevamiento-salida {
+  margin-top: 12px;
+}
+
+.relevamiento-salida-toggle {
+  padding: 10px 16px;
+  border-radius: 8px;
+  border: 1px solid #315b87;
+  background: #eef4fa;
+  color: #173e68;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.relevamiento-salida-toggle:hover {
+  background: #dceaf7;
+}
+
+.relevamiento-salida-panel {
+  margin-top: 12px;
+  padding: 16px;
+  border: 1px solid #cbd8e6;
+  border-radius: 10px;
+  background: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.relevamiento-salida-panel h4 {
+  margin: 0;
+  color: #173e68;
+}
+
+.relevamiento-salida-panel label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.relevamiento-salida-panel input,
+.relevamiento-salida-panel select,
+.relevamiento-salida-panel textarea {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  background: #fff;
+  color: #1e293b;
+}
+
+.relevamiento-salida-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.relevamiento-salida-acciones {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.relevamiento-salida-acciones button {
+  padding: 10px 16px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.relevamiento-salida-acciones button:disabled,
+.relevamiento-salida-toggle:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+@media (max-width: 600px) {
+  .relevamiento-salida-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .relevamiento-salida-acciones {
+    flex-direction: column;
+  }
+
+  .relevamiento-salida-acciones button {
+    width: 100%;
+  }
+
+  .relevamiento-salida-toggle {
+    width: 100%;
+  }
+}
+
+
+/* =====================================
+   UBICACIÓN INTERNA DEL RELEVAMIENTO
+===================================== */
+
+.relevamiento-ubicacion {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 180px;
+  align-items: end;
+  gap: 12px;
+  margin: 14px 0;
+}
+
+.relevamiento-ubicacion label {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 0;
+  min-width: 0;
+  font-weight: 600;
+}
+
+.relevamiento-ubicacion select {
+  width: 100%;
+  height: 44px;
+  margin: 0;
+  padding: 8px 12px;
+  box-sizing: border-box;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #fff;
+  color: #1e293b;
+}
+
+.relevamiento-ubicacion-guardar {
+  height: 44px;
+  margin: 0;
+  padding: 10px 14px;
+  border: none;
+  border-radius: 8px;
+  background: #173e68;
+  color: #fff;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.relevamiento-ubicacion-guardar:hover:not(:disabled) {
+  background: #245b92;
+}
+
+.relevamiento-ubicacion-guardar:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+@media (max-width: 600px) {
+  .relevamiento-ubicacion {
+    grid-template-columns: 1fr;
+  }
+
+  .relevamiento-ubicacion-guardar {
+    width: 100%;
+  }
+}
+
+
+/* REGRESO DE EQUIPOS */
+
+.weekly-regresos {
+  margin: 16px 0;
+}
+
+.weekly-regresos-toggle {
+  padding: 11px 18px;
+  background: #173e68;
+  color: white;
+  border: none;
+  border-radius: 8px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.weekly-regresos-panel {
+  margin-top: 14px;
+  padding: 18px;
+  border: 1px solid #cbd8e6;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.weekly-regresos-panel h3 {
+  margin: 0 0 16px;
+  color: #173e68;
+}
+
+.weekly-regresos-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.weekly-regresos-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+  font-weight: 600;
+}
+
+.weekly-regresos-grid input,
+.weekly-regresos-grid select {
+  width: 100%;
+  height: 44px;
+  margin: 0;
+  padding: 8px 12px;
+  box-sizing: border-box;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: white;
+  color: #1e293b;
+}
+
+@media (max-width: 768px) {
+  .weekly-regresos-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .weekly-regresos-panel {
+    padding: 12px;
+  }
+}
+
+
+

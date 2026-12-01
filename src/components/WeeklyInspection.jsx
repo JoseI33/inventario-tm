@@ -51,6 +51,33 @@ export default function WeeklyInspection({ onVolver }) {
   const [mensaje, setMensaje] = useState("");
   const [error, setError] = useState("");
 
+
+const [equipoSalida, setEquipoSalida] = useState(null);
+
+const [datosSalida, setDatosSalida] = useState({
+  ubicacion_destino: "",
+  otro_destino: "",
+  fecha_salida: "",
+  motivo: "",
+  observaciones: "",
+});
+
+const [registrandoSalida, setRegistrandoSalida] = useState(false);
+
+const [ubicacionesEditadas, setUbicacionesEditadas] = useState({});
+const [guardandoUbicacionId, setGuardandoUbicacionId] = useState(null);
+
+
+const [mostrarRegresos, setMostrarRegresos] = useState(false);
+const [trasladosPendientes, setTrasladosPendientes] = useState([]);
+const [equipoRegresoId, setEquipoRegresoId] = useState("");
+const [fechaRegreso, setFechaRegreso] = useState("");
+const [ubicacionRegreso, setUbicacionRegreso] = useState("Taller");
+const [cargandoRegresos, setCargandoRegresos] = useState(false);
+const [guardandoRegreso, setGuardandoRegreso] = useState(false);
+
+
+
   useEffect(() => {
     let activo = true;
 
@@ -166,6 +193,291 @@ export default function WeeklyInspection({ onVolver }) {
     }
   };
 
+
+const guardarUbicacionInterna = async (equipo) => {
+  const equipoId = Number(equipo.id);
+
+  const ubicacionDestino =
+    ubicacionesEditadas[equipoId] ??
+    equipo.ubicacion_actual ??
+    "";
+
+  if (!Number.isSafeInteger(equipoId) || equipoId <= 0) {
+    setError("El equipo no tiene un ID válido.");
+    return;
+  }
+
+  if (!ubicacionDestino) {
+    setError("Seleccioná una ubicación.");
+    return;
+  }
+
+  setGuardandoUbicacionId(equipoId);
+  setError("");
+  setMensaje("");
+
+  try {
+    const response = await fetch(
+      `${API}/equipos/id/${equipoId}/ubicacion-interna`,
+      {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          ubicacion_destino: ubicacionDestino,
+        }),
+      }
+    );
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(
+        data.error || "No se pudo actualizar la ubicación."
+      );
+    }
+
+    const ubicacionGuardada =
+      data.equipo?.ubicacion_actual ??
+      data.ubicacion_actual ??
+      ubicacionDestino;
+
+    // Actualizar solamente la tarjeta del equipo.
+    // No hace falta recargar la página.
+    setEquipos((actuales) =>
+      actuales.map((item) =>
+        Number(item.id) === equipoId
+          ? {
+              ...item,
+              ubicacion_actual: ubicacionGuardada,
+            }
+          : item
+      )
+    );
+
+    // Limpiar la selección temporal.
+    setUbicacionesEditadas((actuales) => {
+      const nuevas = { ...actuales };
+      delete nuevas[equipoId];
+      return nuevas;
+    });
+
+    setMensaje(
+      `Interno ${equipo.interno || "Sin interno"}: ubicación actualizada a ${ubicacionGuardada}.`
+    );
+
+  } catch (error) {
+    console.error("Error al actualizar ubicación:", error);
+
+    setError(
+      error.message || "Error al guardar la ubicación."
+    );
+
+  } finally {
+    setGuardandoUbicacionId(null);
+  }
+};
+
+
+
+const confirmarSalidaFinca = async () => {
+  if (!equipoSalida?.id) {
+    setError("Seleccioná un equipo válido.");
+    return;
+  }
+
+  if (
+    !datosSalida.ubicacion_destino ||
+    !datosSalida.fecha_salida
+  ) {
+    setError("Seleccioná una finca y la fecha de salida.");
+    return;
+  }
+
+  setRegistrandoSalida(true);
+  setError("");
+  setMensaje("");
+
+  try {
+   
+const esCastillo =
+  datosSalida.ubicacion_destino === "Castillo";
+
+const urlSalida = esCastillo
+  ? `${API}/equipos/${equipoSalida.id}/salida-castillo`
+  : `${API}/equipos/id/${equipoSalida.id}/salida`;
+
+const datosEnviar = esCastillo
+  ? {
+      fecha_salida: datosSalida.fecha_salida,
+      motivo: datosSalida.motivo,
+      observaciones: datosSalida.observaciones,
+    }
+  : datosSalida;
+
+const resultado = await consultar(urlSalida, {
+  method: "POST",
+  headers: {
+    "Content-Type": "application/json",
+  },
+  body: JSON.stringify(datosEnviar),
+});
+
+
+
+    // Retirar del listado actual del taller.
+    // No eliminar los registros históricos.
+    setEquipos((actuales) =>
+      actuales.filter(
+        (equipo) => equipo.id !== equipoSalida.id
+      )
+    );
+
+    setMensaje(
+      resultado.mensaje || "Salida registrada correctamente."
+    );
+
+    setEquipoSalida(null);
+
+    setDatosSalida({
+      ubicacion_destino: "",
+      otro_destino: "",
+      fecha_salida: "",
+      motivo: "",
+      observaciones: "",
+    });
+
+  } catch (error) {
+    console.error("Error al registrar salida:", error);
+
+    setError(
+      error.message || "No se pudo registrar la salida."
+    );
+  } finally {
+    setRegistrandoSalida(false);
+  }
+};
+
+const abrirPanelRegresos = async () => {
+  if (mostrarRegresos) {
+    setMostrarRegresos(false);
+    return;
+  }
+
+  setMostrarRegresos(true);
+  setCargandoRegresos(true);
+  setError("");
+
+  try {
+    const datos = await consultar(
+      `${API}/movimientos-equipos/pendientes`
+    );
+
+    setTrasladosPendientes(
+      Array.isArray(datos) ? datos : []
+    );
+  } catch (error) {
+    console.error("Error al cargar traslados:", error);
+    setError("No se pudieron cargar los traslados pendientes.");
+  } finally {
+    setCargandoRegresos(false);
+  }
+};
+
+
+const confirmarRegresoEquipo = async () => {
+  const movimiento = trasladosPendientes.find(
+    (item) =>
+      Number(item.equipo_id) === Number(equipoRegresoId)
+  );
+
+  if (!movimiento || !fechaRegreso) {
+    setError("Seleccioná un equipo y la fecha de regreso.");
+    return;
+  }
+
+  setGuardandoRegreso(true);
+  setError("");
+  setMensaje("");
+
+  try {
+    const resultado = await consultar(
+      `${API}/equipos/id/${movimiento.equipo_id}/regreso`,
+      {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          fecha_regreso: fechaRegreso,
+          ubicacion_destino: ubicacionRegreso,
+        }),
+      }
+    );
+
+    // Retirar el movimiento de la lista de pendientes
+    setTrasladosPendientes((actuales) =>
+      actuales.filter(
+        (item) =>
+          item.movimiento_id !== movimiento.movimiento_id
+      )
+    );
+
+    setEquipoRegresoId("");
+    setFechaRegreso("");
+    setUbicacionRegreso("Taller");
+
+    // Volver a consultar los equipos dentro del predio
+    try {
+      const equiposActualizados = await consultar(
+        `${API}/relevamientos/taller/equipos`
+      );
+
+      setEquipos(equiposActualizados);
+
+      // Inicializar formulario si el equipo todavía no tiene uno
+      setFormularios((actuales) => {
+        const nuevos = { ...actuales };
+
+        if (!nuevos[movimiento.equipo_id]) {
+          nuevos[movimiento.equipo_id] = {
+            estado: "",
+            observacion: "",
+            prioridad: "MEDIA",
+            responsable: "",
+          };
+        }
+
+        return nuevos;
+      });
+
+      setMensaje(
+        resultado.mensaje ||
+        "El equipo regresó correctamente al predio."
+      );
+
+    } catch (error) {
+      console.error("Error al refrescar equipos:", error);
+
+      setMensaje(
+        "Regreso registrado correctamente. Actualizá el listado para visualizar el equipo."
+      );
+    }
+
+  } catch (error) {
+    console.error("Error al registrar regreso:", error);
+
+    setError(
+      error.message || "No se pudo registrar el regreso."
+    );
+
+  } finally {
+    setGuardandoRegreso(false);
+  }
+};
+
+
   const equiposFiltrados = equipos.filter((equipo) => {
     const texto = [equipo.interno, equipo.tipo, equipo.marca, equipo.modelo]
       .filter(Boolean)
@@ -257,6 +569,105 @@ export default function WeeklyInspection({ onVolver }) {
     </button>
   </div>
 </div>
+
+
+{/* REGISTRO DE REGRESOS AL TALLER */}
+<div className="weekly-regresos">
+  <button
+    type="button"
+    className="weekly-regresos-toggle"
+    onClick={abrirPanelRegresos}
+    disabled={cargandoRegresos || guardandoRegreso}
+  >
+    {mostrarRegresos
+      ? "Cerrar regresos"
+      : "Registrar regreso"}
+  </button>
+
+  {mostrarRegresos && (
+    <div className="weekly-regresos-panel">
+      <h3>Regreso de maquinaria al Taller</h3>
+
+      {cargandoRegresos ? (
+        <p>Cargando traslados pendientes...</p>
+      ) : trasladosPendientes.length === 0 ? (
+        <p>No hay traslados pendientes de regreso.</p>
+      ) : (
+        <>
+          <div className="weekly-regresos-grid">
+            <label>
+              Equipo pendiente de regreso
+              <select
+                value={equipoRegresoId}
+                onChange={(e) =>
+                  setEquipoRegresoId(e.target.value)
+                }
+              >
+                <option value="">Seleccionar equipo</option>
+
+                {trasladosPendientes.map((item) => (
+                  <option
+                    key={item.movimiento_id}
+                    value={item.equipo_id}
+                  >
+                    Interno {item.interno || "Sin interno"}
+                    {" — "}
+                    {item.marca} {item.modelo}
+                    {" — "}
+                    {item.ubicacion_destino}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label>
+              Fecha de regreso
+              <input
+                type="date"
+                value={fechaRegreso}
+                onChange={(e) =>
+                  setFechaRegreso(e.target.value)
+                }
+              />
+            </label>
+
+            <label>
+              Ubicación de ingreso
+              <select
+                value={ubicacionRegreso}
+                onChange={(e) =>
+                  setUbicacionRegreso(e.target.value)
+                }
+              >
+                <option value="Taller">Taller</option>
+                <option value="Exterior del taller">
+                  Exterior del taller
+                </option>
+                <option value="Galpón">Galpón</option>
+                <option value="Exhibición">Exhibición</option>
+              </select>
+            </label>
+          </div>
+
+          <button
+            type="button"
+            disabled={
+              !equipoRegresoId ||
+              !fechaRegreso ||
+              guardandoRegreso
+            }
+            onClick={confirmarRegresoEquipo}
+          >
+            {guardandoRegreso
+              ? "Registrando..."
+              : "Confirmar regreso"}
+          </button>
+        </>
+      )}
+    </div>
+  )}
+</div>
+
 
         {mensaje && <p className="relevamiento-exito">{mensaje}</p>}
         {error && <p className="relevamiento-error">{error}</p>}
@@ -356,6 +767,60 @@ export default function WeeklyInspection({ onVolver }) {
                         />
                       </label>
 
+
+{/* UBICACIÓN FÍSICA DEL EQUIPO */}
+<div className="relevamiento-ubicacion">
+  <label>
+    Ubicación física
+    <select
+      value={
+        ubicacionesEditadas[equipo.id] ??
+        equipo.ubicacion_actual ??
+        ""
+      }
+      disabled={guardandoUbicacionId !== null}
+      onChange={(e) =>
+        setUbicacionesEditadas((actuales) => ({
+          ...actuales,
+          [equipo.id]: e.target.value,
+        }))
+      }
+    >
+      <option value="" disabled>
+        Sin ubicación asignada
+      </option>
+      <option value="Taller">Taller</option>
+      <option value="Exterior del taller">
+        Exterior del taller
+      </option>
+      <option value="Galpón">Galpón</option>
+      <option value="Exhibición">Exhibición</option>
+    </select>
+  </label>
+
+  <button
+    type="button"
+    className="relevamiento-ubicacion-guardar"
+    disabled={
+      guardandoUbicacionId !== null ||
+      !(
+        ubicacionesEditadas[equipo.id] ??
+        equipo.ubicacion_actual
+      ) ||
+      (
+        ubicacionesEditadas[equipo.id] ??
+        equipo.ubicacion_actual
+      ) === equipo.ubicacion_actual
+    }
+    onClick={() => guardarUbicacionInterna(equipo)}
+  >
+    {guardandoUbicacionId === equipo.id
+      ? "Guardando..."
+      : "Guardar ubicación"}
+  </button>
+</div>
+
+
                       
 <div className="relevamiento-footer">
   <label>
@@ -386,6 +851,125 @@ export default function WeeklyInspection({ onVolver }) {
         : "Guardar control"}
   </button>
 </div>
+
+{/* SALIDA DEL EQUIPO A FINCA */}
+<div className="relevamiento-salida">
+  <button
+    type="button"
+    className="relevamiento-salida-toggle"
+    disabled={registrandoSalida || guardandoId !== null}
+    onClick={() => {
+      setEquipoSalida(equipo);
+
+      setDatosSalida({
+        ubicacion_destino: "",
+        fecha_salida: "",
+        motivo: "",
+        observaciones: "",
+      });
+
+      setError("");
+      setMensaje("");
+    }}
+  >
+    Registrar salida a finca
+  </button>
+
+  {equipoSalida?.id === equipo.id && (
+    <div className="relevamiento-salida-panel">
+      <h4>
+        Registrar traslado — Interno {equipo.interno || "Sin interno"}
+      </h4>
+
+      <div className="relevamiento-salida-grid">
+        <label>
+          Finca de destino
+          <select
+            value={datosSalida.ubicacion_destino}
+            onChange={(e) =>
+              setDatosSalida((actual) => ({
+                ...actual,
+                ubicacion_destino: e.target.value,
+              }))
+            }
+          >
+            <option value="">Seleccionar ubicación</option>
+            <option value="Santa Isabel">Santa Isabel</option>
+            <option value="Finca Sofia">Finca Sofía</option>
+            <option value="Finca Salinas">Finca Salinas</option>
+            <option value="Finca Lules">Finca Lules</option>
+            <option value="Castillo">Castillo — Pintura y electricidad</option>
+          </select>
+        </label>
+
+        <label>
+          Fecha de salida
+          <input
+            type="date"
+            value={datosSalida.fecha_salida}
+            onChange={(e) =>
+              setDatosSalida((actual) => ({
+                ...actual,
+                fecha_salida: e.target.value,
+              }))
+            }
+          />
+        </label>
+      </div>
+
+      <label>
+        Motivo del traslado
+        <input
+          type="text"
+          placeholder="Ej: Inicio de campaña agrícola"
+          value={datosSalida.motivo}
+          onChange={(e) =>
+            setDatosSalida((actual) => ({
+              ...actual,
+              motivo: e.target.value,
+            }))
+          }
+        />
+      </label>
+
+      <label>
+        Observaciones
+        <textarea
+          rows={3}
+          placeholder="Información adicional del traslado"
+          value={datosSalida.observaciones}
+          onChange={(e) =>
+            setDatosSalida((actual) => ({
+              ...actual,
+              observaciones: e.target.value,
+            }))
+          }
+        />
+      </label>
+
+      <div className="relevamiento-salida-acciones">
+        <button
+          type="button"
+          disabled={registrandoSalida}
+          onClick={() => setEquipoSalida(null)}
+        >
+          Cancelar
+        </button>
+
+        <button
+          type="button"
+          disabled={registrandoSalida}
+          onClick={confirmarSalidaFinca}
+        >
+          {registrandoSalida
+            ? "Registrando..."
+            : "Confirmar salida"}
+        </button>
+      </div>
+    </div>
+  )}
+</div>
+
 
                     </div>
                   </div>
