@@ -4617,39 +4617,244 @@ app.get("/relevamientos/taller/equipos-disponibles", async (req, res) => {
   try {
     const resultado = await pool.query(`
       SELECT
-        id,
-        interno,
-        tipo,
-        marca,
-        modelo,
-        grupo_numeracion,
-        ubicacion_actual
-      FROM equipos
-      WHERE TRIM(
-        COALESCE(ubicacion_actual, '')
-      ) = ''
+        e.id,
+        e.interno,
+        e.tipo,
+        e.marca,
+        e.modelo,
+        e.grupo_numeracion,
+        e.ubicacion_actual
+
+      FROM equipos e
+
+      WHERE TRIM(COALESCE(e.ubicacion_actual, '')) = ''
+
+      -- No mostrar equipos con contrato activo
+      AND NOT EXISTS (
+        SELECT 1
+        FROM contratos_equipos c
+        WHERE c.equipo_id = e.id
+          AND c.activo = TRUE
+      )
+
+      -- No mostrar equipos con traslado pendiente
+      AND NOT EXISTS (
+        SELECT 1
+        FROM movimientos_equipos m
+        WHERE m.equipo_id = e.id
+          AND m.fecha_regreso IS NULL
+      )
+
       ORDER BY
         CASE
-          WHEN TRIM(COALESCE(interno, '')) ~ '^[0-9]+$'
-          THEN TRIM(interno)::INTEGER
+          WHEN TRIM(COALESCE(e.interno, '')) ~ '^[0-9]+$'
+          THEN TRIM(e.interno)::INTEGER
         END NULLS LAST,
-        interno,
-        id
+        e.interno,
+        e.id
     `);
 
     res.json(resultado.rows);
 
   } catch (error) {
-    console.error(
-      "Error al consultar equipos disponibles:",
-      error
-    );
+    console.error("Error al consultar equipos disponibles:", error);
 
     res.status(500).json({
-      error: "No se pudieron consultar los equipos.",
+      error: "No se pudieron consultar los equipos disponibles.",
     });
   }
 });
+
+
+
+
+/* ============================================
+   REGISTRAR INGRESO INICIAL AL TALLER
+============================================ */
+
+app.post("/relevamientos/taller/ingresos", async (req, res) => {
+  const equipoId = Number(req.body.equipo_id);
+
+  const {
+    fecha_ingreso,
+    observaciones = "",
+  } = req.body;
+
+  if (!Number.isSafeInteger(equipoId) || equipoId <= 0) {
+    return res.status(400).json({
+      error: "ID de equipo inválido.",
+    });
+  }
+
+  if (
+    typeof fecha_ingreso !== "string" ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(fecha_ingreso)
+  ) {
+    return res.status(400).json({
+      error: "Ingresá una fecha de ingreso válida.",
+    });
+  }
+
+  const fechaValidada = new Date(
+    `${fecha_ingreso}T00:00:00Z`
+  );
+
+  if (
+    Number.isNaN(fechaValidada.getTime()) ||
+    fechaValidada.toISOString().slice(0, 10) !== fecha_ingreso
+  ) {
+    return res.status(400).json({
+      error: "La fecha de ingreso no existe.",
+    });
+  }
+
+  if (typeof observaciones !== "string") {
+    return res.status(400).json({
+      error: "Las observaciones no son válidas.",
+    });
+  }
+
+  let cliente;
+
+  try {
+    cliente = await pool.connect();
+    await cliente.query("BEGIN");
+
+    const equipo = await cliente.query(
+      `
+      SELECT id, interno, ubicacion_actual
+      FROM equipos
+      WHERE id = $1
+      FOR UPDATE
+      `,
+      [equipoId]
+    );
+
+    if (equipo.rows.length === 0) {
+      await cliente.query("ROLLBACK");
+
+      return res.status(404).json({
+        error: "Equipo no encontrado.",
+      });
+    }
+
+    // Solo incorporar equipos sin ubicación.
+    const ubicacionActual =
+      equipo.rows[0].ubicacion_actual?.trim() || "";
+
+    if (ubicacionActual) {
+      await cliente.query("ROLLBACK");
+
+      return res.status(409).json({
+        error:
+          "El equipo ya tiene ubicación. Utilizá el movimiento o regreso correspondiente.",
+      });
+    }
+
+
+    // Verificar que el equipo no tenga un contrato activo
+    const contratoActivo = await cliente.query(
+      `
+      SELECT id
+      FROM contratos_equipos
+      WHERE equipo_id = $1
+        AND activo = TRUE
+      LIMIT 1
+      `,
+      [equipoId]
+    );
+
+    if (contratoActivo.rows.length > 0) {
+      await cliente.query("ROLLBACK");
+
+      return res.status(409).json({
+        error:
+          "Este equipo tiene un contrato activo. No puede incorporarse directamente al Taller.",
+      });
+    }
+
+    // Evitar alterar equipos con un traslado abierto.
+    const pendientes = await cliente.query(
+      `
+      SELECT id
+      FROM movimientos_equipos
+      WHERE equipo_id = $1
+        AND fecha_regreso IS NULL
+      LIMIT 1
+      `,
+      [equipoId]
+    );
+
+    if (pendientes.rows.length > 0) {
+      await cliente.query("ROLLBACK");
+
+      return res.status(409).json({
+        error:
+          "El equipo tiene un traslado pendiente. Registrá su regreso.",
+      });
+    }
+
+    // Registrar el ingreso como movimiento completado.
+    const movimiento = await cliente.query(
+      `
+      INSERT INTO movimientos_equipos (
+        equipo_id,
+        ubicacion_origen,
+        ubicacion_destino,
+        motivo,
+        fecha_salida,
+        fecha_regreso,
+        observaciones
+      )
+      VALUES ($1, $2, $3, $4, $5, $5, $6)
+      RETURNING *
+      `,
+      [
+        equipoId,
+        "Sin ubicación asignada",
+        "Taller",
+        "Ingreso inicial al Taller",
+        fecha_ingreso,
+        observaciones.trim() || null,
+      ]
+    );
+
+    // Actualizar ubicación del inventario.
+    const actualizado = await cliente.query(
+      `
+      UPDATE equipos
+      SET ubicacion_actual = 'Taller'
+      WHERE id = $1
+      RETURNING *
+      `,
+      [equipoId]
+    );
+
+    await cliente.query("COMMIT");
+
+    return res.status(201).json({
+      mensaje: "Equipo incorporado al Taller correctamente.",
+      equipo: actualizado.rows[0],
+      movimiento: movimiento.rows[0],
+    });
+
+  } catch (error) {
+    if (cliente) {
+      await cliente.query("ROLLBACK").catch(console.error);
+    }
+
+    console.error("Error al incorporar equipo:", error);
+
+    return res.status(500).json({
+      error: "No se pudo incorporar el equipo al Taller.",
+    });
+
+  } finally {
+    if (cliente) cliente.release();
+  }
+  
+});
+
 
 
   

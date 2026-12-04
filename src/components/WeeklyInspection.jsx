@@ -76,6 +76,15 @@ const [ubicacionRegreso, setUbicacionRegreso] = useState("Taller");
 const [cargandoRegresos, setCargandoRegresos] = useState(false);
 const [guardandoRegreso, setGuardandoRegreso] = useState(false);
 
+const [mostrarIngresos, setMostrarIngresos] = useState(false);
+const [equiposDisponibles, setEquiposDisponibles] = useState([]);
+const [busquedaIngreso, setBusquedaIngreso] = useState("");
+const [equipoIngresoId, setEquipoIngresoId] = useState("");
+const [fechaIngreso, setFechaIngreso] = useState("");
+const [observacionesIngreso, setObservacionesIngreso] = useState("");
+const [cargandoIngresos, setCargandoIngresos] = useState(false);
+const [guardandoIngreso, setGuardandoIngreso] = useState(false);
+
 
 
   useEffect(() => {
@@ -497,6 +506,116 @@ const confirmarRegresoEquipo = async () => {
     (equipo) => registros[equipo.id]?.estado === "REPARANDO",
   ).length;
 
+
+const abrirPanelIngresos = async () => {
+  if (mostrarIngresos) {
+    setMostrarIngresos(false);
+    return;
+  }
+
+  setMostrarIngresos(true);
+  setCargandoIngresos(true);
+  setError("");
+
+  try {
+    const datos = await consultar(
+      `${API}/relevamientos/taller/equipos-disponibles`
+    );
+
+    setEquiposDisponibles(
+      Array.isArray(datos) ? datos : []
+    );
+
+  } catch (error) {
+    console.error("Error al consultar equipos:", error);
+
+    setError(
+      error.message || "No se pudieron cargar los equipos disponibles."
+    );
+
+  } finally {
+    setCargandoIngresos(false);
+  }
+};
+
+
+const confirmarIngresoEquipo = async () => {
+  const id = Number(equipoIngresoId);
+
+  if (!Number.isSafeInteger(id) || id <= 0 || !fechaIngreso) {
+    setError("Seleccioná un equipo y una fecha de ingreso.");
+    return;
+  }
+
+  setGuardandoIngreso(true);
+  setError("");
+  setMensaje("");
+
+  try {
+    await consultar(
+      `${API}/relevamientos/taller/ingresos`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          equipo_id: id,
+          fecha_ingreso: fechaIngreso,
+          observaciones: observacionesIngreso,
+        }),
+      }
+    );
+
+    // Recargar los equipos del relevamiento
+    // sin actualizar toda la página.
+    const equiposActualizados = await consultar(
+      `${API}/relevamientos/taller/equipos`
+    );
+
+    // Preparar los campos del equipo incorporado.
+    setFormularios((actuales) => {
+      if (actuales[id]) return actuales;
+
+      return {
+        ...actuales,
+        [id]: {
+          estado: "",
+          observacion: "",
+          prioridad: "MEDIA",
+          responsable: "",
+        },
+      };
+    });
+
+    setEquipos(equiposActualizados);
+
+    setEquiposDisponibles((actuales) =>
+      actuales.filter((item) => Number(item.id) !== id)
+    );
+
+    setEquipoIngresoId("");
+    setFechaIngreso("");
+    setObservacionesIngreso("");
+    setBusquedaIngreso("");
+
+    setMensaje(
+      "Equipo incorporado al Taller. Ya podés realizar su control semanal."
+    );
+
+  } catch (error) {
+    console.error("Error al registrar ingreso:", error);
+
+    setError(
+      error.message || "No se pudo registrar el ingreso."
+    );
+
+  } finally {
+    setGuardandoIngreso(false);
+  }
+};
+
+
   return (
     <main className="panel panel-tabla relevamiento-panel">
       <button className="volver" onClick={onVolver}>
@@ -667,6 +786,130 @@ const confirmarRegresoEquipo = async () => {
     </div>
   )}
 </div>
+
+
+{/* INCORPORAR EQUIPO EXISTENTE AL TALLER */}
+<div className="weekly-ingresos">
+  <button
+    type="button"
+    className="weekly-ingresos-toggle"
+    onClick={abrirPanelIngresos}
+    disabled={cargandoIngresos || guardandoIngreso}
+  >
+    {mostrarIngresos
+      ? "Cerrar ingresos"
+      : "Agregar equipo al Taller"}
+  </button>
+
+  {mostrarIngresos && (
+    <div className="weekly-ingresos-panel">
+      <h3>Incorporar equipo existente</h3>
+
+      <p>
+        Seleccioná un equipo del inventario que todavía
+        no tenga ubicación asignada.
+      </p>
+
+      {cargandoIngresos ? (
+        <p>Cargando equipos...</p>
+      ) : (
+        <>
+          <div className="weekly-ingresos-grid">
+            <label>
+              Buscar equipo
+              <input
+                type="text"
+                placeholder="Interno, marca o modelo"
+                value={busquedaIngreso}
+                onChange={(e) =>
+                  setBusquedaIngreso(e.target.value)
+                }
+              />
+            </label>
+
+            <label>
+              Equipo
+              <select
+                value={equipoIngresoId}
+                onChange={(e) =>
+                  setEquipoIngresoId(e.target.value)
+                }
+              >
+                <option value="">Seleccionar equipo</option>
+
+                {equiposDisponibles
+                  .filter((equipo) =>
+                    [
+                      equipo.interno,
+                      equipo.tipo,
+                      equipo.marca,
+                      equipo.modelo,
+                    ]
+                      .join(" ")
+                      .toLowerCase()
+                      .includes(
+                        busquedaIngreso.trim().toLowerCase()
+                      )
+                  )
+                  .map((equipo) => (
+                    <option
+                      key={equipo.id}
+                      value={equipo.id}
+                    >
+                      Interno {equipo.interno || "Sin interno"}
+                      {" — "}
+                      {equipo.marca} {equipo.modelo}
+                      {" (ID "}
+                      {equipo.id}
+                      {")"}
+                    </option>
+                  ))}
+              </select>
+            </label>
+
+            <label>
+              Fecha de ingreso
+              <input
+                type="date"
+                value={fechaIngreso}
+                onChange={(e) =>
+                  setFechaIngreso(e.target.value)
+                }
+              />
+            </label>
+          </div>
+
+          <label className="weekly-ingresos-observaciones">
+            Observaciones
+            <textarea
+              rows={2}
+              placeholder="Ej: Equipo recibido para revisión"
+              value={observacionesIngreso}
+              onChange={(e) =>
+                setObservacionesIngreso(e.target.value)
+              }
+            />
+          </label>
+
+          <button
+            type="button"
+            disabled={
+              !equipoIngresoId ||
+              !fechaIngreso ||
+              guardandoIngreso
+            }
+            onClick={confirmarIngresoEquipo}
+          >
+            {guardandoIngreso
+              ? "Registrando..."
+              : "Confirmar ingreso al Taller"}
+          </button>
+        </>
+      )}
+    </div>
+  )}
+</div>
+
 
 
         {mensaje && <p className="relevamiento-exito">{mensaje}</p>}
@@ -872,7 +1115,7 @@ const confirmarRegresoEquipo = async () => {
       setMensaje("");
     }}
   >
-    Registrar salida a finca
+    Registrar salida
   </button>
 
   {equipoSalida?.id === equipo.id && (

@@ -591,4 +591,85 @@
 }
 
 
+/* =====================================
+   INGRESO DE EQUIPOS AL TALLER
+===================================== */
+
+.weekly-ingresos {
+  margin: 16px 0;
+}
+
+.weekly-ingresos-toggle {
+  padding: 11px 18px;
+  background: #173e68;
+  color: white;
+  border: none;
+  border-radius: 8px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.weekly-ingresos-panel {
+  margin-top: 14px;
+  padding: 18px;
+  border: 1px solid #cbd8e6;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.weekly-ingresos-panel h3 {
+  margin: 0 0 12px;
+  color: #173e68;
+}
+
+.weekly-ingresos-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.weekly-ingresos-grid label,
+.weekly-ingresos-observaciones {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+  font-weight: 600;
+}
+
+.weekly-ingresos-grid input,
+.weekly-ingresos-grid select,
+.weekly-ingresos-observaciones textarea {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: white;
+  color: #1e293b;
+}
+
+.weekly-ingresos-grid input,
+.weekly-ingresos-grid select {
+  height: 44px;
+  margin: 0;
+}
+
+.weekly-ingresos-observaciones {
+  margin-bottom: 14px;
+}
+
+@media (max-width: 768px) {
+  .weekly-ingresos-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .weekly-ingresos-panel {
+    padding: 12px;
+  }
+}
+
+
 
