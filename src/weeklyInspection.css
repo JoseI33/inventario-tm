@@ -273,12 +273,14 @@
 
 /* FECHA Y BOTÓN ALINEADOS */
 
+
 .relevamiento-panel .weekly-open-box {
   display: grid;
-  grid-template-columns: 190px 150px;
+  grid-template-columns: 190px 150px 190px;
   align-items: end;
   gap: 12px;
 }
+
 
 .relevamiento-panel .weekly-open-box > label {
   display: flex;
@@ -420,6 +422,24 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
+
+
+/* ALINEAR DESTINO Y FECHA DE SALIDA */
+
+.relevamiento-panel .relevamiento-salida-grid > label {
+  margin: 0;
+  min-width: 0;
+}
+
+.relevamiento-panel .relevamiento-salida-grid input,
+.relevamiento-panel .relevamiento-salida-grid select {
+  width: 100%;
+  height: 44px;
+  margin: 0;
+  padding: 9px 12px;
+  box-sizing: border-box;
+}
+
 
 .relevamiento-salida-acciones {
   display: flex;
@@ -670,6 +690,76 @@
     padding: 12px;
   }
 }
+
+
+/* BOTONES DEL CONTROL SEMANAL */
+
+.relevamiento-panel .weekly-toolbar {
+  margin: 18px 0 12px;
+}
+
+.relevamiento-panel .weekly-acciones {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.relevamiento-panel .weekly-acciones button {
+  min-height: 40px;
+  margin: 0;
+  white-space: nowrap;
+}
+
+.relevamiento-panel .weekly-regresos,
+.relevamiento-panel .weekly-ingresos {
+  margin: 0;
+}
+
+/* TABLET */
+
+@media (max-width: 768px) {
+  .relevamiento-panel .weekly-open-box {
+    grid-template-columns: minmax(160px, 190px) 1fr 1fr;
+    width: 100%;
+  }
+
+  .relevamiento-panel .weekly-toolbar {
+    width: 100%;
+  }
+}
+
+/* CELULAR */
+
+@media (max-width: 600px) {
+  .relevamiento-panel .weekly-open-box {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .relevamiento-panel .weekly-open-box > label {
+    grid-column: 1 / -1;
+  }
+
+  .relevamiento-panel .weekly-open-box > button {
+    min-width: 0;
+  }
+
+  .relevamiento-panel .weekly-acciones {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .relevamiento-panel .weekly-acciones button {
+    width: 100%;
+    height: 100%;
+    min-height: 44px;
+    white-space: normal;
+    padding: 10px 8px;
+  }
+}
+
 
 
 

@@ -3607,6 +3607,7 @@ app.post("/equipos/id/:equipoId/salida", async (req, res) => {
   const {
     ubicacion_destino,
     fecha_salida,
+    otro_destino = "",
     motivo = "",
     observaciones = "",
   } = req.body;
@@ -3617,7 +3618,28 @@ app.post("/equipos/id/:equipoId/salida", async (req, res) => {
     "Finca Salinas",
     "Finca Lules",
     "Castillo",
+    "Otros",
   ];
+
+
+if (
+  ubicacion_destino === "Otros" &&
+  (
+    typeof otro_destino !== "string" ||
+    otro_destino.trim().length < 2 ||
+    otro_destino.trim().length > 100
+  )
+) {
+  return res.status(400).json({
+    error: "Ingresá una empresa o destino válido.",
+  });
+}
+
+const destinoFinal =
+  ubicacion_destino === "Otros"
+    ? otro_destino.trim()
+    : ubicacion_destino;
+
 
   if (!Number.isSafeInteger(equipoId) || equipoId <= 0) {
     return res.status(400).json({
@@ -3689,6 +3711,20 @@ app.post("/equipos/id/:equipoId/salida", async (req, res) => {
       "EXHIBIDA",
     ];
 
+    const destinoNormalizado = normalizar(destinoFinal.trim());
+
+    if (
+  ubicacionesPredio.includes(destinoNormalizado) ||
+  destinoNormalizado === "CASTILLO" ||
+  destinoNormalizado === normalizar(ubicacionOrigen)
+) {
+  await cliente.query("ROLLBACK");
+
+  return res.status(400).json({
+    error: "Seleccioná un destino externo válido.",
+  });
+}
+
     if (
       !ubicacionesPredio.includes(normalizar(ubicacionOrigen))
     ) {
@@ -3735,32 +3771,32 @@ app.post("/equipos/id/:equipoId/salida", async (req, res) => {
       RETURNING *
       `,
       [
-        equipoId,
-        ubicacionOrigen,
-        ubicacion_destino,
-        fecha_salida,
-        motivo || null,
-        observaciones || null,
-      ]
+  equipoId,
+  ubicacionOrigen,
+  destinoFinal,
+  fecha_salida,
+  motivo || null,
+  observaciones || null,
+]
     );
 
     await cliente.query(
-      `
-      UPDATE equipos
-      SET ubicacion_actual = $1
-      WHERE id = $2
-      `,
-      [ubicacion_destino, equipoId]
-    );
+  `
+  UPDATE equipos
+  SET ubicacion_actual = $1
+  WHERE id = $2
+  `,
+  [destinoFinal, equipoId]
+);
 
     await cliente.query("COMMIT");
 
     res.json({
-      mensaje: "Salida registrada correctamente.",
-      equipo_id: equipoId,
-      ubicacion_actual: ubicacion_destino,
-      movimiento: movimiento.rows[0],
-    });
+  mensaje: "Salida registrada correctamente.",
+  equipo_id: equipoId,
+  ubicacion_actual: destinoFinal,
+  movimiento: movimiento.rows[0],
+});
 
   } catch (error) {
     if (cliente) {
@@ -4238,6 +4274,63 @@ app.get(
     }
   },
 );
+
+
+/* ============================================
+   OBSERVACIONES DEL ÚLTIMO RELEVAMIENTO ANTERIOR
+============================================ */
+
+app.get(
+  "/relevamientos/semanales/:semanaId/observaciones-anteriores",
+  async (req, res) => {
+    const semanaId = Number(req.params.semanaId);
+
+    if (!Number.isSafeInteger(semanaId) || semanaId <= 0) {
+      return res.status(400).json({
+        error: "ID de semana inválido.",
+      });
+    }
+
+    try {
+      const resultado = await pool.query(
+        `
+        SELECT DISTINCT ON (rd.equipo_id)
+          rd.equipo_id,
+          COALESCE(rd.observacion, '') AS observacion
+
+        FROM relevamientos_detalle rd
+
+        INNER JOIN relevamientos_semanales anterior
+          ON anterior.id = rd.relevamiento_id
+
+        INNER JOIN relevamientos_semanales actual
+          ON actual.id = $1
+
+        WHERE anterior.fecha_semana < actual.fecha_semana
+
+        ORDER BY
+          rd.equipo_id,
+          anterior.fecha_semana DESC,
+          rd.id DESC
+        `,
+        [semanaId]
+      );
+
+      return res.json(resultado.rows);
+
+    } catch (error) {
+      console.error(
+        "Error al consultar observaciones anteriores:",
+        error
+      );
+
+      return res.status(500).json({
+        error: "No se pudieron recuperar las observaciones anteriores.",
+      });
+    }
+  }
+);
+
 
 
 /* ============================================
@@ -4854,6 +4947,185 @@ app.post("/relevamientos/taller/ingresos", async (req, res) => {
   }
   
 });
+
+
+/* ============================================
+   REPORTE GENERAL DEL RELEVAMIENTO SEMANAL
+============================================ */
+
+app.get(
+  "/relevamientos/semanales/:semanaId/reporte",
+  async (req, res) => {
+    const semanaId = Number(req.params.semanaId);
+
+    if (!Number.isSafeInteger(semanaId) || semanaId <= 0) {
+      return res.status(400).json({
+        error: "ID de semana inválido.",
+      });
+    }
+
+    try {
+      // Comprobar que la semana existe
+      const semana = await pool.query(
+        `
+        SELECT
+          id,
+          fecha_semana::text AS fecha_semana
+        FROM relevamientos_semanales
+        WHERE id = $1
+        `,
+        [semanaId]
+      );
+
+      if (semana.rows.length === 0) {
+        return res.status(404).json({
+          error: "No se encontró la semana seleccionada.",
+        });
+      }
+
+      const resultado = await pool.query(
+        `
+        WITH semana AS (
+          SELECT
+            id,
+            fecha_semana::date AS inicio,
+            LEAST(
+              fecha_semana::date + 6,
+              CURRENT_DATE
+            ) AS fecha_corte
+          FROM relevamientos_semanales
+          WHERE id = $1
+        )
+
+        SELECT
+          e.id AS equipo_id,
+          e.interno,
+          e.tipo,
+          e.marca,
+          e.modelo,
+
+          r.estado,
+          r.observacion,
+          r.ubicacion_registrada,
+
+          mov.ubicacion_destino AS destino_externo,
+          mov.fecha_salida::text AS fecha_salida,
+          mov.fecha_regreso::text AS fecha_regreso,
+
+          CASE
+            -- Equipo fuera del predio al cierre consultado
+            WHEN mov.id IS NOT NULL
+              AND (
+                mov.fecha_regreso IS NULL
+                OR mov.fecha_regreso > s.fecha_corte
+              )
+            THEN
+              'En ' || mov.ubicacion_destino
+              || ' ('
+              || TO_CHAR(mov.fecha_salida, 'DD/MM/YY')
+              || ')'
+
+            -- Tiene un control semanal guardado
+            WHEN r.estado IS NOT NULL
+              AND TRIM(r.estado) <> ''
+            THEN
+              REPLACE(r.estado, '_', ' ')
+
+            -- Regresó durante la semana
+            WHEN mov.fecha_regreso
+              BETWEEN s.inicio AND s.fecha_corte
+            THEN
+              'Regresó de ' || mov.ubicacion_destino
+              || ' ('
+              || TO_CHAR(mov.fecha_regreso, 'DD/MM/YY')
+              || ')'
+
+            ELSE 'Sin control'
+          END AS resumen
+
+        FROM semana s
+        CROSS JOIN equipos e
+
+        LEFT JOIN relevamientos_detalle r
+          ON r.relevamiento_id = s.id
+          AND r.equipo_id = e.id
+
+        -- Movimiento más reciente que afectó la semana
+        LEFT JOIN LATERAL (
+          SELECT
+            m.id,
+            m.ubicacion_destino,
+            m.fecha_salida,
+            m.fecha_regreso
+          FROM movimientos_equipos m
+          WHERE m.equipo_id = e.id
+            AND m.fecha_salida <= s.fecha_corte
+            AND (
+              m.fecha_regreso IS NULL
+              OR m.fecha_regreso >= s.inicio
+            )
+          ORDER BY
+            m.fecha_salida DESC,
+            m.id DESC
+          LIMIT 1
+        ) mov ON TRUE
+
+        WHERE
+          -- Equipos con control durante esa semana
+          r.equipo_id IS NOT NULL
+
+          -- Equipos con movimientos en esa semana
+          OR mov.id IS NOT NULL
+
+          -- Equipos actualmente dentro del predio,
+          -- solo para la semana en curso
+          OR (
+            s.inicio = (
+              CURRENT_DATE
+              - (EXTRACT(ISODOW FROM CURRENT_DATE)::int - 1)
+            )
+
+            AND UPPER(
+              TRIM(COALESCE(e.ubicacion_actual, ''))
+            ) IN (
+              'TALLER',
+              'EXTERIOR DEL TALLER',
+              'GALPÓN',
+              'GALPON',
+              'EXHIBICIÓN',
+              'EXHIBICION',
+              'EXHIBIDA'
+            )
+          )
+
+        ORDER BY
+          CASE
+            WHEN TRIM(COALESCE(e.interno, '')) ~ '^[0-9]+$'
+            THEN TRIM(e.interno)::INTEGER
+          END NULLS LAST,
+          e.interno,
+          e.id
+        `,
+        [semanaId]
+      );
+
+      return res.json({
+        semana_id: semanaId,
+        fecha_semana: semana.rows[0].fecha_semana,
+        total_equipos: resultado.rows.length,
+        equipos: resultado.rows,
+      });
+
+    } catch (error) {
+      console.error("Error al generar reporte semanal:", error);
+
+      return res.status(500).json({
+        error: "No se pudo generar el reporte semanal.",
+      });
+    }
+  }
+);
+
 
 
 

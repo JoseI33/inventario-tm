@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import "../weeklyInspection.css";
+import WeeklyReportModal from "./WeeklyReportModal";
 
 const API = "http://localhost:3000";
 
@@ -41,6 +42,7 @@ export default function WeeklyInspection({ onVolver }) {
   const [equipos, setEquipos] = useState([]);
   const [fechaSemana, setFechaSemana] = useState(lunesActual);
   const [semanaId, setSemanaId] = useState(null);
+  const [mostrarReporte, setMostrarReporte] = useState(false);
 
   const [registros, setRegistros] = useState({});
   const [formularios, setFormularios] = useState({});
@@ -121,24 +123,60 @@ const [guardandoIngreso, setGuardandoIngreso] = useState(false);
         body: JSON.stringify({ fecha_semana: fechaSemana }),
       });
 
-      const [listaEquipos, detalles] = await Promise.all([
-        consultar(`${API}/relevamientos/taller/equipos`),
-        consultar(`${API}/relevamientos/semanales/${semana.id}/detalles`),
-      ]);
+      
+const [
+  listaEquipos,
+  detalles,
+  observacionesPrevias,
+] = await Promise.all([
+  consultar(`${API}/relevamientos/taller/equipos`),
 
-      const guardados = {};
-      const borradores = {};
+  consultar(
+    `${API}/relevamientos/semanales/${semana.id}/detalles`
+  ),
 
-      detalles.forEach((item) => {
-        guardados[item.equipo_id] = item;
+  consultar(
+    `${API}/relevamientos/semanales/${semana.id}/observaciones-anteriores`
+  ),
+]);
 
-        borradores[item.equipo_id] = {
-          estado: item.estado,
-          observacion: item.observacion || "",
-          responsable: item.responsable || "",
-          prioridad: item.prioridad || "MEDIA",
-        };
-      });
+
+      
+const guardados = {};
+const borradores = {};
+
+// Organizar las observaciones anteriores por ID de equipo.
+const observacionesPorEquipo = {};
+
+observacionesPrevias.forEach((item) => {
+  observacionesPorEquipo[item.equipo_id] =
+    item.observacion || "";
+});
+
+// Preparar los formularios de los equipos del Taller.
+listaEquipos.forEach((equipo) => {
+  borradores[equipo.id] = {
+    estado: "",
+    observacion:
+      observacionesPorEquipo[equipo.id] ?? "",
+    responsable: "",
+    prioridad: "MEDIA",
+  };
+});
+
+// Los controles ya guardados de la semana actual
+// tienen prioridad sobre las observaciones anteriores.
+detalles.forEach((item) => {
+  guardados[item.equipo_id] = item;
+
+  borradores[item.equipo_id] = {
+    estado: item.estado,
+    observacion: item.observacion || "",
+    responsable: item.responsable || "",
+    prioridad: item.prioridad || "MEDIA",
+  };
+});
+
 
       setEquipos(listaEquipos);
       setRegistros(guardados);
@@ -675,6 +713,7 @@ const confirmarIngresoEquipo = async () => {
           setRegistros({});
           setFormularios({});
           setMensaje("");
+          setMostrarReporte(false);
         }}
       />
     </label>
@@ -686,12 +725,21 @@ const confirmarIngresoEquipo = async () => {
     >
       {cargando ? "Cargando..." : "Abrir semana"}
     </button>
+
+    <button
+  type="button"
+  className="weekly-reporte-btn"
+  onClick={() => setMostrarReporte(true)}
+  disabled={!semanaId || cargando}
+>
+  📋 Reporte
+</button>
   </div>
 </div>
 
 
-{/* REGISTRO DE REGRESOS AL TALLER */}
-<div className="weekly-regresos">
+{/* ACCIONES DEL TALLER */}
+<div className="weekly-acciones">
   <button
     type="button"
     className="weekly-regresos-toggle"
@@ -703,7 +751,29 @@ const confirmarIngresoEquipo = async () => {
       : "Registrar regreso"}
   </button>
 
-  {mostrarRegresos && (
+  <button
+    type="button"
+    className="weekly-ingresos-toggle"
+    onClick={abrirPanelIngresos}
+    disabled={cargandoIngresos || guardandoIngreso}
+  >
+    {mostrarIngresos
+      ? "Cerrar ingresos"
+      : "Agregar equipo al Taller"}
+  </button>
+</div>
+
+
+{mostrarReporte && semanaId && (
+  <WeeklyReportModal
+    semanaId={semanaId}
+    onCerrar={() => setMostrarReporte(false)}
+  />
+)}
+
+{/* REGISTRO DE REGRESOS AL TALLER */}
+<div className="weekly-regresos">
+   {mostrarRegresos && (
     <div className="weekly-regresos-panel">
       <h3>Regreso de maquinaria al Taller</h3>
 
@@ -790,18 +860,7 @@ const confirmarIngresoEquipo = async () => {
 
 {/* INCORPORAR EQUIPO EXISTENTE AL TALLER */}
 <div className="weekly-ingresos">
-  <button
-    type="button"
-    className="weekly-ingresos-toggle"
-    onClick={abrirPanelIngresos}
-    disabled={cargandoIngresos || guardandoIngreso}
-  >
-    {mostrarIngresos
-      ? "Cerrar ingresos"
-      : "Agregar equipo al Taller"}
-  </button>
-
-  {mostrarIngresos && (
+   {mostrarIngresos && (
     <div className="weekly-ingresos-panel">
       <h3>Incorporar equipo existente</h3>
 
@@ -1127,22 +1186,45 @@ const confirmarIngresoEquipo = async () => {
       <div className="relevamiento-salida-grid">
         <label>
           Finca de destino
-          <select
-            value={datosSalida.ubicacion_destino}
-            onChange={(e) =>
-              setDatosSalida((actual) => ({
-                ...actual,
-                ubicacion_destino: e.target.value,
-              }))
-            }
-          >
-            <option value="">Seleccionar ubicación</option>
-            <option value="Santa Isabel">Santa Isabel</option>
-            <option value="Finca Sofia">Finca Sofía</option>
-            <option value="Finca Salinas">Finca Salinas</option>
-            <option value="Finca Lules">Finca Lules</option>
-            <option value="Castillo">Castillo — Pintura y electricidad</option>
-          </select>
+          
+<select
+  value={datosSalida.ubicacion_destino}
+  onChange={(e) =>
+    setDatosSalida((actual) => ({
+      ...actual,
+      ubicacion_destino: e.target.value,
+      otro_destino: "",
+    }))
+  }
+>
+  <option value="">Seleccionar destino</option>
+  <option value="Santa Isabel">Santa Isabel</option>
+  <option value="Finca Sofia">Finca Sofía</option>
+  <option value="Finca Salinas">Finca Salinas</option>
+  <option value="Finca Lules">Finca Lules</option>
+  <option value="Castillo">Castillo — Pintura y electricidad</option>
+  <option value="Otros">Otros — Empresa / Planta</option>
+</select>
+
+
+{datosSalida.ubicacion_destino === "Otros" && (
+  <label>
+    Empresa o planta de destino
+    <input
+      type="text"
+      placeholder="Ej: Nucete"
+      value={datosSalida.otro_destino || ""}
+      onChange={(e) =>
+        setDatosSalida((actual) => ({
+          ...actual,
+          otro_destino: e.target.value,
+        }))
+      }
+    />
+  </label>
+)}
+
+
         </label>
 
         <label>
