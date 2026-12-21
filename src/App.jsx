@@ -2,6 +2,7 @@ import "./App.css";
 import { useEffect, useRef, useState } from "react";
 import logoTM from "./assets/logotm.png";
 import WeeklyInspection from "./components/WeeklyInspection.jsx";
+import Implementos from "./components/Implementos.jsx";
 
 const TIPOS_MANTENIMIENTO_FLOTA = {
   SERVICE_MOTOR: {
@@ -2593,6 +2594,18 @@ const data = tipoRespuesta.includes("application/json")
             🏗 Inventario de Máquinas
           </button>
 
+
+<button
+  type="button"
+  className={`sidebar-item ${
+    modulo === "implementos" ? "activo" : ""
+  }`}
+  onClick={() => setModulo("implementos")}
+>
+  🛠 Implementos
+</button>
+
+
           <button
             className={`sidebar-item ${modulo === "flota" ? "activo" : ""}`}
             onClick={() => {
@@ -3172,6 +3185,14 @@ const data = tipoRespuesta.includes("application/json")
             )}
           </main>
         )}
+
+
+{modulo === "implementos" && (
+  <Implementos
+    onVolver={() => setModulo("inicio")}
+  />
+)}
+
 
         {modulo === "pendientes" && (
           <section className="modulo-pendientes">

@@ -5126,6 +5126,137 @@ app.get(
   }
 );
 
+// Agregar al final de backend/server.js, antes del app.listen.
+// Reutiliza el objeto "app" (Express) y "pool" (PostgreSQL) existentes.
+
+const ESTADOS_IMPLEMENTO = new Set([
+  "DISPONIBLE", "EN_USO", "EN_REPARACION", "FUERA_DE_SERVICIO",
+]);
+
+function prepararDatosImplemento(body) {
+  const campos = [
+    "interno", "tipo", "marca", "modelo", "numero_serie",
+    "estado", "ubicacion_actual", "observaciones",
+  ];
+
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return { error: "Los datos del implemento son inválidos." };
+  }
+  for (const campo of campos) {
+    if (body[campo] != null && typeof body[campo] !== "string") {
+      return { error: `El campo ${campo} debe ser texto.` };
+    }
+  }
+
+  const texto = (campo) => String(body[campo] ?? "").trim();
+  const data = {
+    interno: texto("interno") || null,
+    tipo: texto("tipo"),
+    marca: texto("marca") || null,
+    modelo: texto("modelo") || null,
+    numero_serie: texto("numero_serie") || null,
+    estado: texto("estado") || "DISPONIBLE",
+    ubicacion_actual: texto("ubicacion_actual") || null,
+    observaciones: texto("observaciones") || null,
+  };
+
+  if (!data.tipo) {
+    return { error: "Ingresá el tipo de implemento." };
+  }
+  if (!ESTADOS_IMPLEMENTO.has(data.estado)) {
+    return { error: "El estado del implemento no es válido." };
+  }
+
+  const limites = {
+    interno: 30, tipo: 100, marca: 100, modelo: 100,
+    numero_serie: 100, ubicacion_actual: 150,
+  };
+  for (const [campo, maximo] of Object.entries(limites)) {
+    if (data[campo]?.length > maximo) {
+      return { error: `${campo} supera los ${maximo} caracteres.` };
+    }
+  }
+  return { data };
+}
+
+app.get("/implementos", async (req, res) => {
+  try {
+    const resultado = await pool.query(`
+      SELECT * FROM implementos
+      ORDER BY
+        CASE WHEN interno ~ '^[0-9]{1,9}$' THEN interno::integer END NULLS LAST,
+        interno NULLS LAST,
+        id
+    `);
+    return res.json(resultado.rows);
+  } catch (error) {
+    console.error("Error al obtener implementos:", error);
+    return res.status(500).json({ error: "No se pudieron consultar los implementos." });
+  }
+});
+
+app.post("/implementos", async (req, res) => {
+  const { data, error } = prepararDatosImplemento(req.body);
+  if (error) return res.status(400).json({ error });
+
+  try {
+    const resultado = await pool.query(`
+      INSERT INTO implementos
+        (interno, tipo, marca, modelo, numero_serie, estado, ubicacion_actual, observaciones)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+      RETURNING *
+    `, [
+      data.interno, data.tipo, data.marca, data.modelo,
+      data.numero_serie, data.estado, data.ubicacion_actual, data.observaciones,
+    ]);
+    return res.status(201).json(resultado.rows[0]);
+  } catch (error) {
+    if (error.code === "23505") {
+      return res.status(409).json({ error: "Ya existe un implemento con ese interno." });
+    }
+    console.error("Error al crear implemento:", error);
+    return res.status(500).json({ error: "No se pudo registrar el implemento." });
+  }
+});
+
+app.put("/implementos/:id", async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    return res.status(400).json({ error: "ID de implemento inválido." });
+  }
+  const { data, error } = prepararDatosImplemento(req.body);
+  if (error) return res.status(400).json({ error });
+
+  try {
+    const resultado = await pool.query(`
+      UPDATE implementos
+      SET interno = $1,
+          tipo = $2,
+          marca = $3,
+          modelo = $4,
+          numero_serie = $5,
+          estado = $6,
+          ubicacion_actual = $7,
+          observaciones = $8,
+          actualizado_en = NOW()
+      WHERE id = $9
+      RETURNING *
+    `, [
+      data.interno, data.tipo, data.marca, data.modelo,
+      data.numero_serie, data.estado, data.ubicacion_actual, data.observaciones, id,
+    ]);
+    if (!resultado.rows.length) {
+      return res.status(404).json({ error: "Implemento no encontrado." });
+    }
+    return res.json(resultado.rows[0]);
+  } catch (error) {
+    if (error.code === "23505") {
+      return res.status(409).json({ error: "Ya existe un implemento con ese interno." });
+    }
+    console.error("Error al actualizar implemento:", error);
+    return res.status(500).json({ error: "No se pudo actualizar el implemento." });
+  }
+});
 
 
 
