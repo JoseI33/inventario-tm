@@ -3049,7 +3049,7 @@ const data = tipoRespuesta.includes("application/json")
                   </label>
 
                   <label>
-                    Ubicación actual
+                    Ubicación al momento de la baja
                     <select
                       value={datosBaja.ubicacion_actual}
                       onChange={(e) =>
@@ -3068,6 +3068,11 @@ const data = tipoRespuesta.includes("application/json")
                       <option value="Santa Isabel">Santa Isabel</option>
                       <option value="Otro">Otro</option>
                     </select>
+                    <small>
+                      Si la máquina queda en la finca, seleccioná esa finca.
+                      Cuando llegue al taller, registrá el ingreso desde
+                      Relevamiento semanal → Agregar equipo al Taller.
+                    </small>
                   </label>
 
                   <label>

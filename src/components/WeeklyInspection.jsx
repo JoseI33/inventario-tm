@@ -531,7 +531,7 @@ const confirmarRegresoEquipo = async () => {
       .join(" ")
       .toLowerCase();
 
-    return texto.includes(busqueda.toLowerCase());
+    return texto.includes(busqueda.trim().toLowerCase());
   });
 
   const revisados = equipos.filter((equipo) => registros[equipo.id]).length;
@@ -552,6 +552,8 @@ const abrirPanelIngresos = async () => {
   }
 
   setMostrarIngresos(true);
+  setEquipoIngresoId("");
+  setBusquedaIngreso(busqueda.trim());
   setCargandoIngresos(true);
   setError("");
 
@@ -627,6 +629,9 @@ const confirmarIngresoEquipo = async () => {
     });
 
     setEquipos(equiposActualizados);
+
+    const ingresado = equiposActualizados.find((item) => Number(item.id) === id);
+    setBusqueda(ingresado?.interno?.trim() || "");
 
     setEquiposDisponibles((actuales) =>
       actuales.filter((item) => Number(item.id) !== id)
@@ -862,11 +867,12 @@ const confirmarIngresoEquipo = async () => {
 <div className="weekly-ingresos">
    {mostrarIngresos && (
     <div className="weekly-ingresos-panel">
-      <h3>Incorporar equipo existente</h3>
+      <h3>Registrar ingreso al Taller</h3>
 
       <p>
-        Seleccioná un equipo del inventario que todavía
-        no tenga ubicación asignada.
+        Si la máquina fue dada de baja en una finca, buscala por interno
+        y usá la fecha en que llegó al taller. Solo aparecen equipos
+        sin contrato activo ni traslado pendiente.
       </p>
 
       {cargandoIngresos ? (
@@ -880,9 +886,10 @@ const confirmarIngresoEquipo = async () => {
                 type="text"
                 placeholder="Interno, marca o modelo"
                 value={busquedaIngreso}
-                onChange={(e) =>
-                  setBusquedaIngreso(e.target.value)
-                }
+                onChange={(e) => {
+                  setEquipoIngresoId("");
+                  setBusquedaIngreso(e.target.value);
+                }}
               />
             </label>
 
@@ -918,6 +925,7 @@ const confirmarIngresoEquipo = async () => {
                       Interno {equipo.interno || "Sin interno"}
                       {" — "}
                       {equipo.marca} {equipo.modelo}
+                      {" — "}{equipo.ubicacion_actual?.trim() || "Sin ubicación"}
                       {" (ID "}
                       {equipo.id}
                       {")"}
@@ -984,6 +992,10 @@ const confirmarIngresoEquipo = async () => {
                 onChange={(e) => setBusqueda(e.target.value)}
               />
               <span>{equiposFiltrados.length} equipos</span>
+              {busqueda.trim() && !equiposFiltrados.length && (
+                <p>Sin coincidencias en el predio. Si el equipo llegó al Taller,
+                  usá «Agregar equipo al Taller» o registrá su regreso si tiene un traslado pendiente.</p>
+              )}
             </div>
 
             <div className="relevamiento-lista">

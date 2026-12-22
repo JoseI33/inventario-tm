@@ -3928,6 +3928,11 @@ app.patch("/equipos/:id/regreso-castillo", async (req, res) => {
    RELEVAMIENTO SEMANAL - EQUIPOS EN TALLER
 ========================================= */
 
+const enPredioSQL = `UPPER(TRIM(COALESCE(ubicacion_actual, ''))) IN (
+  'TALLER', 'EXTERIOR DEL TALLER', 'GALPÓN', 'GALPON',
+  'EXHIBICIÓN', 'EXHIBICION', 'EXHIBIDA'
+)`;
+
 app.get("/relevamientos/taller/equipos", async (req, res) => {
   try {
     const resultado = await pool.query(`
@@ -3943,16 +3948,7 @@ app.get("/relevamientos/taller/equipos", async (req, res) => {
         horometro_actual,
         responsable
       FROM equipos
-      WHERE UPPER(
-        TRIM(COALESCE(ubicacion_actual, ''))
-      ) IN (
-        'TALLER',
-        'EXTERIOR DEL TALLER',
-        'GALPÓN',
-        'EXHIBICIÓN',
-        'EXHIBICION',
-        'EXHIBIDA'
-      )
+      WHERE ${enPredioSQL}
       ORDER BY
         CASE
           WHEN TRIM(COALESCE(interno, '')) ~ '^[0-9]+$'
@@ -4720,7 +4716,7 @@ app.get("/relevamientos/taller/equipos-disponibles", async (req, res) => {
 
       FROM equipos e
 
-      WHERE TRIM(COALESCE(e.ubicacion_actual, '')) = ''
+      WHERE NOT (${enPredioSQL})
 
       -- No mostrar equipos con contrato activo
       AND NOT EXISTS (
@@ -4815,7 +4811,7 @@ app.post("/relevamientos/taller/ingresos", async (req, res) => {
 
     const equipo = await cliente.query(
       `
-      SELECT id, interno, ubicacion_actual
+      SELECT id, interno, ubicacion_actual, ${enPredioSQL} AS en_predio
       FROM equipos
       WHERE id = $1
       FOR UPDATE
@@ -4835,12 +4831,12 @@ app.post("/relevamientos/taller/ingresos", async (req, res) => {
     const ubicacionActual =
       equipo.rows[0].ubicacion_actual?.trim() || "";
 
-    if (ubicacionActual) {
+    if (equipo.rows[0].en_predio) {
       await cliente.query("ROLLBACK");
 
       return res.status(409).json({
         error:
-          "El equipo ya tiene ubicación. Utilizá el movimiento o regreso correspondiente.",
+          "El equipo ya está en el predio del Taller.",
       });
     }
 
@@ -4904,9 +4900,9 @@ app.post("/relevamientos/taller/ingresos", async (req, res) => {
       `,
       [
         equipoId,
-        "Sin ubicación asignada",
+        ubicacionActual || "Sin ubicación asignada",
         "Taller",
-        "Ingreso inicial al Taller",
+        ubicacionActual ? "Ingreso al Taller" : "Ingreso inicial al Taller",
         fecha_ingreso,
         observaciones.trim() || null,
       ]
