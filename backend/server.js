@@ -4000,31 +4000,46 @@ app.post("/relevamientos/semanales", async (req, res) => {
     });
   }
 
+  let cliente;
   try {
-    const resultado = await pool.query(
-      `
-      INSERT INTO relevamientos_semanales (fecha_semana)
-      VALUES ($1)
-      ON CONFLICT (fecha_semana) DO NOTHING
-      RETURNING id
-      `,
+    cliente = await pool.connect();
+    await cliente.query("BEGIN");
+    const resultado = await cliente.query(
+      `INSERT INTO relevamientos_semanales (fecha_semana)
+       VALUES ($1) ON CONFLICT (fecha_semana) DO NOTHING
+       RETURNING id`,
       [fecha_semana],
     );
 
     let id = resultado.rows[0]?.id;
-
-    if (!id) {
-      const existente = await pool.query(
-        `
-        SELECT id
-        FROM relevamientos_semanales
-        WHERE fecha_semana = $1
-        `,
+    if (id) {
+      // Una sola copia por semana. Los ingresos posteriores empiezan sin control.
+      await cliente.query(
+        `WITH anterior AS (
+           SELECT id FROM relevamientos_semanales
+           WHERE fecha_semana < $1
+           ORDER BY fecha_semana DESC LIMIT 1
+         )
+         INSERT INTO relevamientos_detalle (
+           relevamiento_id, equipo_id, estado, observacion,
+           responsable, ubicacion_registrada, origen_control
+         )
+         SELECT $2, e.id, rd.estado, rd.observacion,
+                rd.responsable, e.ubicacion_actual, 'HEREDADO'
+         FROM anterior
+         JOIN relevamientos_detalle rd ON rd.relevamiento_id = anterior.id
+         JOIN equipos e ON e.id = rd.equipo_id
+         WHERE ${enPredioSQL}`,
+        [fecha_semana, id],
+      );
+    } else {
+      const existente = await cliente.query(
+        "SELECT id FROM relevamientos_semanales WHERE fecha_semana = $1",
         [fecha_semana],
       );
-
-      id = existente.rows[0]?.id;
+      id = existente.rows[0].id;
     }
+    await cliente.query("COMMIT");
 
     res.status(resultado.rows.length ? 201 : 200).json({
       id,
@@ -4034,14 +4049,16 @@ app.post("/relevamientos/semanales", async (req, res) => {
         : "El relevamiento de esa semana ya existe.",
     });
   } catch (error) {
+    if (cliente) await cliente.query("ROLLBACK");
     console.error("Error al crear relevamiento:", error);
 
     res.status(500).json({
       error: "No se pudo iniciar el relevamiento.",
     });
+  } finally {
+    cliente?.release();
   }
 });
-
 
 /* =========================================
    RELEVAMIENTO - GUARDAR ESTADO DE EQUIPO
@@ -4174,15 +4191,20 @@ if (existente.rows.length === 0 && !equipoEnPredio) {
           observacion,
           ubicacion_registrada,
           responsable,
-          prioridad
+          prioridad, origen_control
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, 'MANUAL')
         ON CONFLICT (relevamiento_id, equipo_id)
         DO UPDATE SET
           estado = EXCLUDED.estado,
           observacion = EXCLUDED.observacion,
           responsable = EXCLUDED.responsable,
           prioridad = EXCLUDED.prioridad,
+          origen_control = CASE
+            WHEN relevamientos_detalle.estado = 'LISTO' AND EXCLUDED.estado <> 'LISTO'
+              THEN 'PENDIENTE'
+            ELSE 'MANUAL'
+          END,
           actualizado_en = NOW()
         RETURNING *`,
         [
@@ -4247,6 +4269,7 @@ app.get(
           rd.ubicacion_registrada,
           rd.responsable,
           rd.prioridad,
+          rd.origen_control,
           rd.actualizado_en
         FROM relevamientos_detalle rd
         JOIN equipos e ON e.id = rd.equipo_id

@@ -124,59 +124,27 @@ const [guardandoIngreso, setGuardandoIngreso] = useState(false);
       });
 
       
-const [
-  listaEquipos,
-  detalles,
-  observacionesPrevias,
-] = await Promise.all([
-  consultar(`${API}/relevamientos/taller/equipos`),
+      const [listaEquipos, detalles] = await Promise.all([
+        consultar(`${API}/relevamientos/taller/equipos`),
+        consultar(`${API}/relevamientos/semanales/${semana.id}/detalles`),
+      ]);
 
-  consultar(
-    `${API}/relevamientos/semanales/${semana.id}/detalles`
-  ),
-
-  consultar(
-    `${API}/relevamientos/semanales/${semana.id}/observaciones-anteriores`
-  ),
-]);
-
-
-      
-const guardados = {};
-const borradores = {};
-
-// Organizar las observaciones anteriores por ID de equipo.
-const observacionesPorEquipo = {};
-
-observacionesPrevias.forEach((item) => {
-  observacionesPorEquipo[item.equipo_id] =
-    item.observacion || "";
-});
-
-// Preparar los formularios de los equipos del Taller.
-listaEquipos.forEach((equipo) => {
-  borradores[equipo.id] = {
-    estado: "",
-    observacion:
-      observacionesPorEquipo[equipo.id] ?? "",
-    responsable: "",
-    prioridad: "MEDIA",
-  };
-});
-
-// Los controles ya guardados de la semana actual
-// tienen prioridad sobre las observaciones anteriores.
-detalles.forEach((item) => {
-  guardados[item.equipo_id] = item;
-
-  borradores[item.equipo_id] = {
-    estado: item.estado,
-    observacion: item.observacion || "",
-    responsable: item.responsable || "",
-    prioridad: item.prioridad || "MEDIA",
-  };
-});
-
+      const guardados = {};
+      const borradores = {};
+      for (const equipo of listaEquipos) {
+        borradores[equipo.id] = {
+          estado: "", observacion: "", responsable: "", prioridad: "MEDIA",
+        };
+      }
+      for (const item of detalles) {
+        guardados[item.equipo_id] = item;
+        borradores[item.equipo_id] = {
+          estado: item.estado,
+          observacion: item.observacion ?? "",
+          responsable: item.responsable ?? "",
+          prioridad: item.prioridad ?? "MEDIA",
+        };
+      }
 
       setEquipos(listaEquipos);
       setRegistros(guardados);
@@ -534,7 +502,14 @@ const confirmarRegresoEquipo = async () => {
     return texto.includes(busqueda.trim().toLowerCase());
   });
 
-  const revisados = equipos.filter((equipo) => registros[equipo.id]).length;
+  const estaRevisado = (id) => {
+    const registro = registros[id];
+    if (!registro || registro.estado !== formularios[id]?.estado) return false;
+    if (registro.origen_control === "HEREDADO") return registro.estado === "LISTO";
+    return registro.origen_control !== "PENDIENTE";
+  };
+
+  const revisados = equipos.filter((equipo) => estaRevisado(equipo.id)).length;
 
   const listos = equipos.filter(
     (equipo) => registros[equipo.id]?.estado === "LISTO",
@@ -1001,7 +976,7 @@ const confirmarIngresoEquipo = async () => {
             <div className="relevamiento-lista">
               {equiposFiltrados.map((equipo) => {
                 const formulario = formularios[equipo.id] || {};
-                const registrado = Boolean(registros[equipo.id]);
+                const registrado = estaRevisado(equipo.id);
 
                 return (
                   <div className="relevamiento-equipo" key={equipo.id}>
@@ -1019,6 +994,8 @@ const confirmarIngresoEquipo = async () => {
                       </div>
 
                       <span
+                        title={registrado && registros[equipo.id].origen_control === "HEREDADO"
+                          ? "Listo heredado del relevamiento anterior" : undefined}
                         className={
                           registrado
                             ? "relevamiento-guardado"
